@@ -12,6 +12,7 @@ from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
 from app.repositories.reporting_repo import SqlAlchemyReportingRepository
 from app.repositories.tender_repo import SqlAlchemyTenderRepository
 from app.repositories.vector_repo import SqlAlchemyVectorRepository
+from app.repositories.website_repo import SqlAlchemyWebsiteRepository
 
 TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "")
 
@@ -114,6 +115,53 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                     tender_id=t1.id,
                 )
                 assert len(hybrid) == 1
+
+                # Test DB website_links storage + atomic index swap on Supabase
+                w_repo = SqlAlchemyWebsiteRepository(session)
+                w_link = w_repo.upsert_website_link(
+                    organization_id=org_a_id,
+                    portal_id=None,
+                    tender_id=t1.id,
+                    created_by_user_id=user_a.id,
+                    name="Live RFP Link",
+                    website_url=f"https://portal.example.org/live/{uuid4()}",
+                    allowed_domains=["portal.example.org"],
+                    scraper_config={},
+                    sync_interval_hours=4,
+                )
+                ver1, _ = w_repo.swap_current_document_index(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    filename="rfp.html",
+                    mime_type="text/html",
+                    sha256="hash-v1",
+                    source_url=w_link.website_url,
+                    parser_name="beautifulsoup",
+                    page_count=1,
+                    chunks=[{"page_number": 1, "content": "Old EMD is INR 1 lakh."}],
+                    embeddings=[[0.02] * 768],
+                )
+                ver2, _ = w_repo.swap_current_document_index(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    filename="rfp.html",
+                    mime_type="text/html",
+                    sha256="hash-v2",
+                    source_url=w_link.website_url,
+                    parser_name="beautifulsoup",
+                    page_count=1,
+                    chunks=[{"page_number": 1, "content": "Updated EMD is INR 5 lakh."}],
+                    embeddings=[[0.02] * 768],
+                )
+                assert ver1 != ver2
+                current_hits = SqlAlchemyVectorRepository(session).search_similar_chunks(
+                    organization_id=org_a_id,
+                    query_embedding=[0.02] * 768,
+                    tender_id=t1.id,
+                    current_only=True,
+                )
+                assert len(current_hits) == 1
+                assert "Updated EMD" in current_hits[0].content
 
             # Verify Org B cannot read Org A's users or tenders under RLS role
             with session.begin():

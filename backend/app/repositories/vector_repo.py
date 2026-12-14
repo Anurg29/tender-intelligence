@@ -31,9 +31,11 @@ class SqlAlchemyVectorRepository:
         query_embedding: list[float],
         tender_id: UUID | None = None,
         top_k: int = 10,
+        current_only: bool = True,
     ) -> list[VectorChunkMatch]:
         vec_literal = "[" + ",".join(f"{float(x):.8f}" for x in query_embedding) + "]"
         tender_filter = "AND tender_id = :tender_id" if tender_id is not None else ""
+        current_filter = "AND is_current = true" if current_only else ""
         sql = text(
             f"""
             SELECT
@@ -47,6 +49,7 @@ class SqlAlchemyVectorRepository:
                 (1 - (embedding <=> CAST(:query_vec AS vector)))::float AS score
             FROM public.document_chunks
             WHERE organization_id = :organization_id
+              {current_filter}
               {tender_filter}
             ORDER BY embedding <=> CAST(:query_vec AS vector)
             LIMIT :top_k
@@ -86,10 +89,12 @@ class SqlAlchemyVectorRepository:
         fts_k: int = 30,
         final_k: int = 20,
         rrf_k: int = 60,
+        current_only: bool = True,
     ) -> list[VectorChunkMatch]:
         """Parallel dense pgvector + PostgreSQL FTS fused via Reciprocal Rank Fusion."""
         vec_literal = "[" + ",".join(f"{float(x):.8f}" for x in query_embedding) + "]"
         tender_filter = "AND tender_id = :tender_id" if tender_id is not None else ""
+        current_filter = "AND is_current = true" if current_only else ""
         sql = text(
             f"""
             WITH dense AS (
@@ -98,6 +103,7 @@ class SqlAlchemyVectorRepository:
                     ROW_NUMBER() OVER (ORDER BY embedding <=> CAST(:query_vec AS vector)) AS rnk
                 FROM public.document_chunks
                 WHERE organization_id = :organization_id
+                  {current_filter}
                   {tender_filter}
                 ORDER BY embedding <=> CAST(:query_vec AS vector)
                 LIMIT :dense_k
@@ -112,6 +118,7 @@ class SqlAlchemyVectorRepository:
                     ) AS rnk
                 FROM public.document_chunks
                 WHERE organization_id = :organization_id
+                  {current_filter}
                   {tender_filter}
                   AND content_tsv @@ plainto_tsquery('english', :query_text)
                 LIMIT :fts_k

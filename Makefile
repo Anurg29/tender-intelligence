@@ -1,4 +1,4 @@
-.PHONY: install migrate downgrade revision dev lint typecheck test check redis-start
+.PHONY: install migrate downgrade revision dev worker sync-once lint typecheck test check redis-start
 
 PYTHON := backend/.venv/bin/python
 UVICORN := backend/.venv/bin/uvicorn
@@ -21,6 +21,12 @@ revision:
 
 dev:
 	cd backend && ../$(UVICORN) app.main:app --reload --port 8000
+
+worker:
+	cd backend && ../$(PYTHON) -m app.workers.scheduler
+
+sync-once:
+	cd backend && ../$(PYTHON) -m app.workers.scheduler --once
 
 lint:
 	cd backend && ../$(RUFF) check .

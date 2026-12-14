@@ -9,7 +9,13 @@ from fastapi.testclient import TestClient
 
 from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
-from app.domain.models import CrawlJobRecord, PortalRecord, TenderRecord, UserRecord
+from app.domain.models import (
+    CrawlJobRecord,
+    PortalRecord,
+    TenderRecord,
+    UserRecord,
+    WebsiteLinkRecord,
+)
 from app.domain.rules import can_transition_job, decode_tender_cursor, encode_tender_cursor
 from app.main import create_app
 from app.repositories.auth_repo import EmailAlreadyExistsError
@@ -426,6 +432,145 @@ class InMemoryReportingRepository:
         return scored[:limit]
 
 
+class InMemoryWebsiteRepository:
+    """In-memory test double for website_links and atomic index swaps."""
+
+    def __init__(self) -> None:
+        self.links: dict[UUID, WebsiteLinkRecord] = {}
+        self.versions: dict[UUID, list[dict[str, Any]]] = {}
+        self.chunks: list[dict[str, Any]] = []
+
+    def upsert_website_link(
+        self,
+        *,
+        organization_id: UUID,
+        portal_id: UUID | None,
+        tender_id: UUID | None,
+        created_by_user_id: UUID | None,
+        name: str,
+        website_url: str,
+        allowed_domains: list[str],
+        scraper_config: dict[str, Any],
+        sync_interval_hours: int,
+    ) -> WebsiteLinkRecord:
+        now = datetime.now(UTC)
+        for existing in self.links.values():
+            if existing.organization_id == organization_id and existing.website_url == website_url:
+                existing.name = name
+                existing.allowed_domains = list(allowed_domains)
+                existing.scraper_config = dict(scraper_config)
+                existing.sync_interval_hours = sync_interval_hours
+                existing.updated_at = now
+                return existing
+
+        rec = WebsiteLinkRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            portal_id=portal_id,
+            tender_id=tender_id,
+            created_by_user_id=created_by_user_id,
+            name=name,
+            website_url=website_url,
+            allowed_domains=list(allowed_domains),
+            scraper_config=dict(scraper_config),
+            sync_interval_hours=sync_interval_hours,
+            is_active=True,
+            last_fetched_at=None,
+            next_fetch_at=now,
+            last_content_hash=None,
+            last_status="pending",
+            last_error=None,
+            created_at=now,
+            updated_at=now,
+        )
+        self.links[rec.id] = rec
+        return rec
+
+    def get_website_link(self, organization_id: UUID, website_id: UUID) -> WebsiteLinkRecord | None:
+        rec = self.links.get(website_id)
+        if rec and rec.organization_id == organization_id:
+            return rec
+        return None
+
+    def list_website_links(self, organization_id: UUID) -> list[WebsiteLinkRecord]:
+        return [r for r in self.links.values() if r.organization_id == organization_id]
+
+    def list_due_website_links(
+        self, *, organization_id: UUID | None = None, limit: int = 50
+    ) -> list[WebsiteLinkRecord]:
+        now = datetime.now(UTC)
+        due = [
+            r
+            for r in self.links.values()
+            if r.is_active
+            and r.next_fetch_at <= now
+            and (organization_id is None or r.organization_id == organization_id)
+        ]
+        return due[:limit]
+
+    def attach_tender_id(self, organization_id: UUID, website_id: UUID, tender_id: UUID) -> None:
+        rec = self.get_website_link(organization_id, website_id)
+        if rec:
+            rec.tender_id = tender_id
+
+    def mark_sync_result(
+        self,
+        *,
+        organization_id: UUID,
+        website_id: UUID,
+        sync_interval_hours: int,
+        last_status: str,
+        last_content_hash: str | None = None,
+        last_error: str | None = None,
+    ) -> WebsiteLinkRecord:
+        rec = self.get_website_link(organization_id, website_id)
+        if not rec:
+            raise LookupError("WebsiteLink not found")
+        now = datetime.now(UTC)
+        rec.last_fetched_at = now
+        rec.next_fetch_at = now + timedelta(hours=sync_interval_hours)
+        rec.last_status = last_status
+        rec.last_error = last_error
+        if last_content_hash is not None:
+            rec.last_content_hash = last_content_hash
+        rec.updated_at = now
+        return rec
+
+    def swap_current_document_index(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        filename: str,
+        mime_type: str,
+        sha256: str,
+        source_url: str,
+        parser_name: str,
+        page_count: int,
+        chunks: list[dict[str, Any]],
+        embeddings: list[list[float]],
+    ) -> tuple[UUID, int]:
+        for c in self.chunks:
+            if c["organization_id"] == organization_id and c["tender_id"] == tender_id:
+                c["is_current"] = False
+        ver_id = uuid4()
+        self.versions.setdefault(tender_id, []).append(
+            {"id": ver_id, "sha256": sha256, "source_url": source_url, "is_current": True}
+        )
+        for chunk, vec in zip(chunks, embeddings, strict=True):
+            self.chunks.append(
+                {
+                    "organization_id": organization_id,
+                    "tender_id": tender_id,
+                    "document_version_id": ver_id,
+                    "content": chunk["content"],
+                    "embedding": vec,
+                    "is_current": True,
+                }
+            )
+        return ver_id, len(chunks)
+
+
 def public_dns_resolver(host: str, _port: int | None) -> list[str]:
     if host in {"127.0.0.1", "localhost"}:
         return ["127.0.0.1"]
@@ -454,6 +599,8 @@ def test_client() -> Iterator[TestClient]:
     app.state.tender_repo = tender_repo
     app.state.ingestion_repo = ingestion_repo
     app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo)
+    app.state.website_repo = InMemoryWebsiteRepository()
+    app.state.embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:
         yield client

@@ -46,6 +46,16 @@ curl -s -X POST http://localhost:8000/api/v1/tenders/<TENDER_ID>/activity \
 
 curl -s http://localhost:8000/api/v1/tenders/suggestions \
   -H "Authorization: Bearer <TOKEN>"
+
+# Store a website URL in DB and run the 4-hour re-indexing worker
+curl -s -X POST http://localhost:8000/api/v1/websites \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Target RFP","website_url":"https://YOUR-PORTAL/rfp.pdf","sync_interval_hours":4}'
+
+# Run one immediate DB sync cycle or start the 4-hour native worker
+make sync-once
+make worker
 ```
 
 ## 5. Run the `.ipynb` Document Store & RAG Pipelines

@@ -45,8 +45,14 @@ class SafeHttpClient:
     def close(self) -> None:
         self._client.close()
 
-    def get_text(self, url: str, allowed_domains: Sequence[str]) -> tuple[str, str]:
-        """Fetch URL safely, validating initial host and every redirect target."""
+    def get_bytes(
+        self,
+        url: str,
+        allowed_domains: Sequence[str],
+        *,
+        allowed_content_prefixes: Sequence[str] = ("text/", "application/pdf", "application/xml"),
+    ) -> tuple[bytes, str, str]:
+        """Fetch raw bytes safely (HTML or PDF), validating every redirect hop."""
         current_url = validate_outbound_url(url, allowed_domains, resolver=self._resolver)
         for _ in range(self._max_redirects + 1):
             try:
@@ -74,14 +80,27 @@ class SafeHttpClient:
                     f"Response exceeded max size ({len(response.content)} > {self._max_bytes})"
                 )
 
-            content_type = response.headers.get("content-type", "").lower()
-            allowed_ct = ("html", "xml", "text")
-            if content_type and not any(tok in content_type for tok in allowed_ct):
-                raise SSRFViolationError(f"Unexpected non-HTML content-type: {content_type}")
+            content_type = response.headers.get("content-type", "").lower().split(";")[0].strip()
+            if content_type and not any(
+                content_type.startswith(prefix) or "html" in content_type or "xml" in content_type
+                for prefix in allowed_content_prefixes
+            ):
+                raise SSRFViolationError(f"Unexpected content-type: {content_type}")
 
-            return response.text, current_url
+            return response.content, content_type, current_url
 
         raise CrawlFetchError(f"Exceeded max redirects ({self._max_redirects}) for {url}")
+
+    def get_text(self, url: str, allowed_domains: Sequence[str]) -> tuple[str, str]:
+        """Fetch HTML/text URL safely, validating initial host and every redirect target."""
+        raw_bytes, content_type, final_url = self.get_bytes(
+            url,
+            allowed_domains,
+            allowed_content_prefixes=("text/", "application/xhtml", "application/xml"),
+        )
+        if content_type and "pdf" in content_type:
+            raise SSRFViolationError(f"Unexpected non-HTML content-type: {content_type}")
+        return raw_bytes.decode("utf-8", errors="replace"), final_url
 
 
 class TenderConnector(ABC):

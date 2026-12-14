@@ -246,6 +246,9 @@ class DocumentVersion(Base):
     parser_version: Mapped[str] = mapped_column(Text, nullable=False, default="1.0")
     page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="parsed")
+    is_current: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -257,6 +260,7 @@ class DocumentChunk(Base):
     __tablename__ = "document_chunks"
     __table_args__ = (
         Index("idx_doc_chunks_org_tender_page", "organization_id", "tender_id", "page_number"),
+        Index("idx_doc_chunks_org_current", "organization_id", "is_current", "tender_id"),
         Index("idx_doc_chunks_tsv", "content_tsv", postgresql_using="gin"),
         Index(
             "idx_doc_chunks_embedding_hnsw",
@@ -290,8 +294,65 @@ class DocumentChunk(Base):
         "metadata", JSONB, nullable=False, default=dict, server_default="{}"
     )
     embedding: Mapped[list[float]] = mapped_column(Vector(768), nullable=False)
+    is_current: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WebsiteLink(Base):
+    """DB-stored website/document URLs polled every 4 hours for re-indexing."""
+
+    __tablename__ = "website_links"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "website_url", name="uq_website_links_org_url"),
+        Index("idx_website_links_due", "is_active", "next_fetch_at"),
+        Index("idx_website_links_org", "organization_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    portal_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("portals.id", ondelete="SET NULL"), nullable=True
+    )
+    tender_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="SET NULL"), nullable=True
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    website_url: Mapped[str] = mapped_column(Text, nullable=False)
+    allowed_domains: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
+    )
+    scraper_config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    sync_interval_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=4, server_default="4"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_fetch_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_content_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="pending", server_default="pending"
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
 

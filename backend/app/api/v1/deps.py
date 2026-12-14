@@ -18,6 +18,8 @@ from app.repositories.reporting_repo import (
     SqlAlchemyReportingRepository,
 )
 from app.repositories.tender_repo import SqlAlchemyTenderRepository, TenderRepositoryProtocol
+from app.repositories.website_repo import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
+from app.workers.sync_service import EmbedFn
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -121,6 +123,22 @@ def get_reporting_repo(
     if session is None:
         raise RuntimeError("Database session is not initialized.")
     return SqlAlchemyReportingRepository(session)
+
+
+def get_website_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> WebsiteRepositoryProtocol:
+    override = getattr(request.app.state, "website_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyWebsiteRepository(session)
+
+
+def get_embed_fn(request: Request) -> EmbedFn | None:
+    return getattr(request.app.state, "embed_fn", None)
 
 
 def get_http_client(request: Request) -> SafeHttpClient:

@@ -71,3 +71,25 @@ class UserRecord:
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(slots=True)
+class WebsiteLinkRecord:
+    id: UUID
+    organization_id: UUID
+    portal_id: UUID | None
+    tender_id: UUID | None
+    created_by_user_id: UUID | None
+    name: str
+    website_url: str
+    allowed_domains: list[str]
+    scraper_config: dict[str, Any]
+    sync_interval_hours: int
+    is_active: bool
+    last_fetched_at: datetime | None
+    next_fetch_at: datetime
+    last_content_hash: str | None
+    last_status: str
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
