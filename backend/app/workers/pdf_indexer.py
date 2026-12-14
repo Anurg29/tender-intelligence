@@ -1,0 +1,157 @@
+import hashlib
+import tempfile
+from pathlib import Path
+from typing import Any, BinaryIO
+from uuid import UUID
+
+import pymupdf
+
+from app.domain.models import DocumentRecord
+from app.domain.rules import collapse_whitespace
+from app.repositories.document_repo import DocumentRepositoryProtocol
+from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
+from app.workers.sync_service import EmbedFn, _chunk_pages
+
+
+class UploadTooLargeError(ValueError):
+    """Raised when a streamed file exceeds max_pdf_upload_bytes."""
+
+
+def stream_to_temp_and_hash(
+    source_stream: BinaryIO,
+    *,
+    max_bytes: int,
+    suffix: str = ".pdf",
+    chunk_bytes: int = 1024 * 1024,
+) -> tuple[Path, str, int]:
+    """Stream upload bytes to disk in 1 MB slices while computing SHA-256."""
+    hasher = hashlib.sha256()
+    total_size = 0
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    tmp_path = Path(tmp.name)
+    try:
+        while True:
+            buf = source_stream.read(chunk_bytes)
+            if not buf:
+                break
+            total_size += len(buf)
+            if total_size > max_bytes:
+                raise UploadTooLargeError(
+                    f"File size exceeded limit ({total_size} > {max_bytes} bytes)."
+                )
+            hasher.update(buf)
+            tmp.write(buf)
+        tmp.flush()
+    except Exception:
+        tmp.close()
+        tmp_path.unlink(missing_ok=True)
+        raise
+    tmp.close()
+    return tmp_path, hasher.hexdigest(), total_size
+
+
+def _flush_chunk_batch(
+    *,
+    organization_id: UUID,
+    tender_id: UUID,
+    version_id: UUID,
+    pending_chunks: list[dict[str, Any]],
+    doc_repo: DocumentRepositoryProtocol,
+    embed_fn: EmbedFn | None,
+) -> int:
+    if not pending_chunks:
+        return 0
+    texts = [str(c["content"]) for c in pending_chunks]
+    embeddings = embed_fn(texts) if embed_fn is not None else [[0.0] * 768 for _ in texts]
+    return doc_repo.append_chunk_batch(
+        organization_id=organization_id,
+        tender_id=tender_id,
+        document_version_id=version_id,
+        chunks=pending_chunks,
+        embeddings=embeddings,
+    )
+
+
+def index_pdf_file_batched(
+    *,
+    organization_id: UUID,
+    tender_id: UUID,
+    user_id: UUID | None,
+    filename: str,
+    mime_type: str,
+    file_path: Path,
+    sha256: str,
+    doc_repo: DocumentRepositoryProtocol,
+    storage_backend: ObjectStorageProtocol,
+    embed_fn: EmbedFn | None = None,
+    batch_size: int = 64,
+) -> tuple[DocumentRecord, int, int, bool]:
+    """Store large PDF in object storage and index page chunks in memory-bounded batches."""
+    existing = doc_repo.get_document_by_sha(organization_id, tender_id, sha256)
+    if existing is not None and existing.current_version_id is not None:
+        return existing, 0, existing.chunk_count, True
+
+    object_key = build_pdf_object_key(
+        organization_id=organization_id,
+        tender_id=tender_id,
+        sha256=sha256,
+        filename=filename,
+    )
+    storage_path = storage_backend.store_file(
+        object_key=object_key,
+        file_path=file_path,
+        content_type=mime_type,
+    )
+
+    page_count = 0
+    indexed_chunks = 0
+    with pymupdf.open(str(file_path)) as pdf:  # type: ignore[no-untyped-call]
+        page_count = len(pdf)
+        doc_rec, version_id = doc_repo.create_parsing_version(
+            organization_id=organization_id,
+            tender_id=tender_id,
+            uploaded_by_user_id=user_id,
+            filename=filename,
+            mime_type=mime_type,
+            sha256=sha256,
+            storage_path=storage_path,
+            parser_name="pymupdf-batched",
+            page_count=page_count,
+        )
+
+        pending_chunks: list[dict[str, Any]] = []
+        for idx, page in enumerate(pdf, start=1):
+            page_text = collapse_whitespace(page.get_text("text"))
+            if not page_text:
+                continue
+            page_chunks = _chunk_pages([(idx, page_text)], source_url=storage_path)
+            pending_chunks.extend(page_chunks)
+            if len(pending_chunks) >= batch_size:
+                indexed_chunks += _flush_chunk_batch(
+                    organization_id=organization_id,
+                    tender_id=tender_id,
+                    version_id=version_id,
+                    pending_chunks=pending_chunks,
+                    doc_repo=doc_repo,
+                    embed_fn=embed_fn,
+                )
+                pending_chunks.clear()
+
+        if pending_chunks:
+            indexed_chunks += _flush_chunk_batch(
+                organization_id=organization_id,
+                tender_id=tender_id,
+                version_id=version_id,
+                pending_chunks=pending_chunks,
+                doc_repo=doc_repo,
+                embed_fn=embed_fn,
+            )
+
+        activated = doc_repo.activate_version(
+            organization_id=organization_id,
+            tender_id=tender_id,
+            document_id=doc_rec.id,
+            version_id=version_id,
+            page_count=page_count,
+        )
+    return activated, page_count, indexed_chunks, False

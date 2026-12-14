@@ -15,6 +15,17 @@ class OrganizationRecord:
     max_emd_inr: int | None
     created_at: datetime
     updated_at: datetime
+    organization_tier: str = "msme"
+    gst_number: str | None = None
+    pan_number: str | None = None
+    udyam_number: str | None = None
+    registered_address: str | None = None
+    signatory_name: str | None = None
+    signatory_designation: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    certifications: list[str] = field(default_factory=list)
+    past_projects: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -123,5 +134,35 @@ class CategoryMasterRecord:
     keywords: list[str]
     is_active: bool
     sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class DocumentRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID
+    uploaded_by_user_id: UUID | None
+    filename: str
+    mime_type: str
+    sha256: str
+    storage_path: str
+    current_version_id: UUID | None
+    created_at: datetime
+    chunk_count: int = 0
+
+
+@dataclass(slots=True)
+class BidPacketRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID
+    created_by_user_id: UUID | None
+    organization_tier: str
+    required_documents: list[dict[str, Any]]
+    generated_sections: dict[str, Any]
+    completeness_score: int
+    status: str
     created_at: datetime
     updated_at: datetime

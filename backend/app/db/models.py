@@ -39,6 +39,23 @@ class Organization(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     max_emd_inr: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    organization_tier: Mapped[str] = mapped_column(
+        Text, nullable=False, default="msme", server_default="msme"
+    )
+    gst_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pan_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    udyam_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signatory_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signatory_designation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contact_email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    certifications: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
+    )
+    past_projects: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -443,6 +460,48 @@ class CategoryMaster(Base):
     )
     sort_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=100, server_default="100"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class BidPacket(Base):
+    """Structured bid checklist & resume-style bid documentation packet per tender."""
+
+    __tablename__ = "bid_packets"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "tender_id", name="uq_bid_packets_org_tender"),
+        Index("idx_bid_packets_org_tender", "organization_id", "tender_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    organization_tier: Mapped[str] = mapped_column(
+        Text, nullable=False, default="msme", server_default="msme"
+    )
+    required_documents: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    generated_sections: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    completeness_score: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="draft", server_default="draft"
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

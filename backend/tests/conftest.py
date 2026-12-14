@@ -11,8 +11,10 @@ from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
 from app.domain.categorizer import DEFAULT_CATEGORY_SEEDS
 from app.domain.models import (
+    BidPacketRecord,
     CategoryMasterRecord,
     CrawlJobRecord,
+    DocumentRecord,
     OrganizationRecord,
     PortalRecord,
     TenderRecord,
@@ -23,7 +25,9 @@ from app.domain.rules import can_transition_job, decode_tender_cursor, encode_te
 from app.main import create_app
 from app.repositories.auth_repo import EmailAlreadyExistsError
 from app.repositories.category_repo import normalize_keywords
+from app.repositories.org_repo import apply_org_profile_updates
 from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
+from app.storage.object_store import LocalDiskObjectStorage
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -406,21 +410,39 @@ class InMemoryOrgRepository:
         annual_turnover_inr: int | None = None,
         is_msme_registered: bool | None = None,
         max_emd_inr: int | None = None,
+        organization_tier: str | None = None,
+        gst_number: str | None = None,
+        pan_number: str | None = None,
+        udyam_number: str | None = None,
+        registered_address: str | None = None,
+        signatory_name: str | None = None,
+        signatory_designation: str | None = None,
+        contact_email: str | None = None,
+        contact_phone: str | None = None,
+        certifications: list[str] | None = None,
+        past_projects: list[dict[str, Any]] | None = None,
     ) -> OrganizationRecord:
         org = self._auth_repo.ensure_org(organization_id)
-        if name is not None:
-            org.name = name.strip()
-        if business_categories is not None:
-            org.business_categories = [c.strip().lower() for c in business_categories if c.strip()]
-        if preferred_states is not None:
-            org.preferred_states = [s.strip() for s in preferred_states if s.strip()]
-        if annual_turnover_inr is not None:
-            org.annual_turnover_inr = annual_turnover_inr
-        if is_msme_registered is not None:
-            org.is_msme_registered = is_msme_registered
-        if max_emd_inr is not None:
-            org.max_emd_inr = max_emd_inr
-        org.updated_at = datetime.now(UTC)
+        apply_org_profile_updates(
+            org,
+            name=name,
+            business_categories=business_categories,
+            preferred_states=preferred_states,
+            annual_turnover_inr=annual_turnover_inr,
+            is_msme_registered=is_msme_registered,
+            max_emd_inr=max_emd_inr,
+            organization_tier=organization_tier,
+            gst_number=gst_number,
+            pan_number=pan_number,
+            udyam_number=udyam_number,
+            registered_address=registered_address,
+            signatory_name=signatory_name,
+            signatory_designation=signatory_designation,
+            contact_email=contact_email,
+            contact_phone=contact_phone,
+            certifications=certifications,
+            past_projects=past_projects,
+        )
         return org
 
 
@@ -780,6 +802,179 @@ class InMemoryCategoryRepository:
         return rec, True
 
 
+class InMemoryDocumentRepository:
+    """In-memory test double for large PDF upload, versioning, and chunk queries."""
+
+    def __init__(self) -> None:
+        self.documents: dict[UUID, DocumentRecord] = {}
+        self.chunks: list[dict[str, Any]] = []
+
+    def get_document_by_sha(
+        self, organization_id: UUID, tender_id: UUID, sha256: str
+    ) -> DocumentRecord | None:
+        for doc in self.documents.values():
+            if (
+                doc.organization_id == organization_id
+                and doc.tender_id == tender_id
+                and doc.sha256 == sha256
+            ):
+                return doc
+        return None
+
+    def create_parsing_version(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        uploaded_by_user_id: UUID | None,
+        filename: str,
+        mime_type: str,
+        sha256: str,
+        storage_path: str,
+        parser_name: str,
+        page_count: int,
+    ) -> tuple[DocumentRecord, UUID]:
+        _ = (parser_name, page_count)
+        existing = self.get_document_by_sha(organization_id, tender_id, sha256)
+        ver_id = uuid4()
+        if existing is None:
+            existing = DocumentRecord(
+                id=uuid4(),
+                organization_id=organization_id,
+                tender_id=tender_id,
+                uploaded_by_user_id=uploaded_by_user_id,
+                filename=filename,
+                mime_type=mime_type,
+                sha256=sha256,
+                storage_path=storage_path,
+                current_version_id=None,
+                created_at=datetime.now(UTC),
+                chunk_count=0,
+            )
+            self.documents[existing.id] = existing
+        else:
+            existing.storage_path = storage_path
+        return existing, ver_id
+
+    def append_chunk_batch(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        document_version_id: UUID,
+        chunks: list[dict[str, Any]],
+        embeddings: list[list[float]],
+    ) -> int:
+        _ = embeddings
+        for ch in chunks:
+            self.chunks.append(
+                {
+                    "id": str(uuid4()),
+                    "organization_id": organization_id,
+                    "tender_id": tender_id,
+                    "document_version_id": document_version_id,
+                    "page_number": int(ch.get("page_number", 1)),
+                    "section_path": ch.get("section_path"),
+                    "content": str(ch["content"]),
+                    "is_current": False,
+                }
+            )
+        return len(chunks)
+
+    def activate_version(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        document_id: UUID,
+        version_id: UUID,
+        page_count: int,
+    ) -> DocumentRecord:
+        _ = page_count
+        for ch in self.chunks:
+            if ch["organization_id"] == organization_id and ch["tender_id"] == tender_id:
+                ch["is_current"] = ch["document_version_id"] == version_id
+        doc = self.documents[document_id]
+        doc.current_version_id = version_id
+        doc.chunk_count = sum(
+            1
+            for ch in self.chunks
+            if ch["document_version_id"] == version_id and ch["is_current"]
+        )
+        return doc
+
+    def list_documents(
+        self, organization_id: UUID, *, tender_id: UUID | None = None
+    ) -> list[DocumentRecord]:
+        return [
+            d
+            for d in self.documents.values()
+            if d.organization_id == organization_id
+            and (tender_id is None or d.tender_id == tender_id)
+        ]
+
+    def list_tender_chunks(
+        self, organization_id: UUID, tender_id: UUID, *, limit: int = 250
+    ) -> list[dict[str, Any]]:
+        rows = [
+            ch
+            for ch in self.chunks
+            if ch["organization_id"] == organization_id
+            and ch["tender_id"] == tender_id
+            and ch["is_current"]
+        ]
+        return rows[:limit]
+
+
+class InMemoryBidRepository:
+    """In-memory test double for structured bid_packets."""
+
+    def __init__(self) -> None:
+        self.packets: dict[tuple[UUID, UUID], BidPacketRecord] = {}
+
+    def upsert_bid_packet(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        created_by_user_id: UUID | None,
+        organization_tier: str,
+        required_documents: list[dict[str, Any]],
+        generated_sections: dict[str, Any],
+        completeness_score: int,
+        status: str = "draft",
+    ) -> BidPacketRecord:
+        now = datetime.now(UTC)
+        key = (organization_id, tender_id)
+        existing = self.packets.get(key)
+        if existing is not None:
+            existing.organization_tier = organization_tier
+            existing.required_documents = list(required_documents)
+            existing.generated_sections = dict(generated_sections)
+            existing.completeness_score = completeness_score
+            existing.status = status
+            existing.updated_at = now
+            return existing
+        rec = BidPacketRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            tender_id=tender_id,
+            created_by_user_id=created_by_user_id,
+            organization_tier=organization_tier,
+            required_documents=list(required_documents),
+            generated_sections=dict(generated_sections),
+            completeness_score=completeness_score,
+            status=status,
+            created_at=now,
+            updated_at=now,
+        )
+        self.packets[key] = rec
+        return rec
+
+    def get_bid_packet(self, organization_id: UUID, tender_id: UUID) -> BidPacketRecord | None:
+        return self.packets.get((organization_id, tender_id))
+
+
 def public_dns_resolver(host: str, _port: int | None) -> list[str]:
     if host in {"127.0.0.1", "localhost"}:
         return ["127.0.0.1"]
@@ -794,12 +989,14 @@ def sample_portal_html() -> str:
 
 
 @pytest.fixture()
-def test_client() -> Iterator[TestClient]:
+def test_client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(
         app_env="test",
         database_url="",
         supabase_jwt_secret="test-secret-minimum-32-bytes-long-1234",
         allow_dev_auth_bypass=True,
+        local_storage_dir=str(tmp_path / "storage"),
+        pdf_index_batch_size=8,
     )
     app = create_app(settings)
     auth_repo = InMemoryAuthRepository()
@@ -812,6 +1009,9 @@ def test_client() -> Iterator[TestClient]:
     app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo, auth_repo)
     app.state.website_repo = InMemoryWebsiteRepository()
     app.state.category_repo = InMemoryCategoryRepository()
+    app.state.document_repo = InMemoryDocumentRepository()
+    app.state.bid_repo = InMemoryBidRepository()
+    app.state.object_storage = LocalDiskObjectStorage(tmp_path / "storage")
     app.state.embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:

@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 
 from fastapi import Depends, Request
 from sqlalchemy import Engine
@@ -9,7 +10,12 @@ from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
 from app.db.base import set_organization_context
 from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
+from app.repositories.bid_repo import BidRepositoryProtocol, SqlAlchemyBidRepository
 from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
+from app.repositories.document_repo import (
+    DocumentRepositoryProtocol,
+    SqlAlchemyDocumentRepository,
+)
 from app.repositories.ingestion_repo import (
     IngestionRepositoryProtocol,
     SqlAlchemyIngestionRepository,
@@ -21,6 +27,11 @@ from app.repositories.reporting_repo import (
 )
 from app.repositories.tender_repo import SqlAlchemyTenderRepository, TenderRepositoryProtocol
 from app.repositories.website_repo import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
+from app.storage.object_store import (
+    LocalDiskObjectStorage,
+    ObjectStorageProtocol,
+    SupabaseObjectStorage,
+)
 from app.workers.sync_service import EmbedFn
 
 
@@ -185,6 +196,51 @@ def get_optional_category_repo(
     if session is None:
         return None
     return SqlAlchemyCategoryRepository(session)
+
+
+def get_document_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> DocumentRepositoryProtocol:
+    override = getattr(request.app.state, "document_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyDocumentRepository(session)
+
+
+def get_bid_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> BidRepositoryProtocol:
+    override = getattr(request.app.state, "bid_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyBidRepository(session)
+
+
+def get_object_storage(request: Request) -> ObjectStorageProtocol:
+    override = getattr(request.app.state, "object_storage", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    settings: Settings = get_app_settings(request)
+    created: ObjectStorageProtocol
+    if settings.supabase_url and settings.supabase_service_role_key:
+        created = SupabaseObjectStorage(
+            supabase_url=settings.supabase_url,
+            service_role_key=settings.supabase_service_role_key,
+            bucket=settings.supabase_storage_bucket,
+        )
+    else:
+        created = LocalDiskObjectStorage(
+            root_dir=Path(settings.local_storage_dir),
+            bucket=settings.supabase_storage_bucket,
+        )
+    request.app.state.object_storage = created
+    return created
 
 
 def get_embed_fn(request: Request) -> EmbedFn | None:

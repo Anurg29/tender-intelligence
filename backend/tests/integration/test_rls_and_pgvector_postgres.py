@@ -8,7 +8,9 @@ from app.core.auth import hash_password
 from app.db.base import create_db_engine, create_session_factory, set_organization_context
 from app.db.models import DocumentChunk, Organization
 from app.repositories.auth_repo import SqlAlchemyAuthRepository
+from app.repositories.bid_repo import SqlAlchemyBidRepository
 from app.repositories.category_repo import SqlAlchemyCategoryRepository
+from app.repositories.document_repo import SqlAlchemyDocumentRepository
 from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
 from app.repositories.org_repo import SqlAlchemyOrgRepository
 from app.repositories.reporting_repo import SqlAlchemyReportingRepository
@@ -200,6 +202,57 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                 db_cats = cat_repo.list_categories()
                 assert any(c.slug == "electrical-solar" for c in db_cats)
                 assert "solar" in cat_repo.get_keyword_map().get("electrical-solar", ())
+
+            # Verify Organization Vault, Document storage_path + BidPacket RLS isolation
+            with session.begin():
+                set_organization_context(session, org_a_id)
+                doc_repo = SqlAlchemyDocumentRepository(session)
+                doc_rec, ver_id = doc_repo.create_parsing_version(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    uploaded_by_user_id=user_a.id,
+                    filename="large-rfp.pdf",
+                    mime_type="application/pdf",
+                    sha256="a" * 64,
+                    storage_path=f"supabase://tender-documents/{org_a_id}/large-rfp.pdf",
+                    parser_name="pymupdf-batched",
+                    page_count=10,
+                )
+                doc_repo.append_chunk_batch(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    document_version_id=ver_id,
+                    chunks=[{"page_number": 1, "content": "Submit GST and Udyam certificate."}],
+                    embeddings=[[0.05] * 768],
+                )
+                doc_repo.activate_version(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    document_id=doc_rec.id,
+                    version_id=ver_id,
+                    page_count=10,
+                )
+                bid_repo = SqlAlchemyBidRepository(session)
+                pkt = bid_repo.upsert_bid_packet(
+                    organization_id=org_a_id,
+                    tender_id=t1.id,
+                    created_by_user_id=user_a.id,
+                    organization_tier="msme",
+                    required_documents=[{"doc_code": "gst_certificate", "status": "ready"}],
+                    generated_sections={"cover_letter": "Draft cover letter"},
+                    completeness_score=100,
+                    status="ready",
+                )
+                assert pkt.tender_id == t1.id
+
+            with session.begin():
+                session.execute(text("SET LOCAL ROLE authenticated"))
+                set_organization_context(session, org_b_id)
+                b_bids = session.execute(
+                    text("SELECT id FROM public.bid_packets WHERE tender_id = :tid"),
+                    {"tid": t1.id},
+                ).fetchall()
+                assert b_bids == []
     finally:
         with SessionLocal() as cleanup:
             with cleanup.begin():
