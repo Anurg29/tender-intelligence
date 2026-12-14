@@ -5,29 +5,30 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
-class IngestionRunCreate(BaseModel):
-    """Trigger a portal crawl ingestion run for a configured tender source."""
+class CrawlRunCreate(BaseModel):
+    """Trigger a portal crawl run for a configured portal."""
 
-    source_id: UUID
+    portal_id: UUID
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
-class IngestionCounts(BaseModel):
+class CrawlStats(BaseModel):
     discovered: int = 0
     created: int = 0
     updated: int = 0
     failed: int = 0
 
 
-class IngestionRunOut(BaseModel):
+class CrawlRunOut(BaseModel):
     run_id: UUID
-    tenant_id: UUID
-    source_id: UUID | None
+    organization_id: UUID
+    portal_id: UUID | None
+    triggered_by_user_id: UUID | None
     job_type: str
     idempotency_key: str
     status: Literal["queued", "running", "succeeded", "failed", "permanently_failed"]
-    attempts: int
-    counts: IngestionCounts
+    retry_count: int
+    stats: CrawlStats
     error_code: str | None = None
     error_message: str | None = None
     started_at: datetime | None = None

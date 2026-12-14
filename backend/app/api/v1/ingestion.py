@@ -13,30 +13,31 @@ from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
 from app.core.security import _host_matches_allowlist
-from app.domain.models import IngestionJobRecord, TenderSourceRecord
-from app.ingestion.service import SourceNotFoundError, run_portal_crawl
+from app.domain.models import CrawlJobRecord, PortalRecord
+from app.ingestion.service import PortalNotFoundError, run_portal_crawl
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
-from app.schemas.ingestion import IngestionCounts, IngestionRunCreate, IngestionRunOut
-from app.schemas.tender import TenderSourceCreate, TenderSourceOut
+from app.schemas.ingestion import CrawlRunCreate, CrawlRunOut, CrawlStats
+from app.schemas.tender import PortalCreate, PortalOut
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 
 
-def _to_run_out(job: IngestionJobRecord) -> IngestionRunOut:
-    return IngestionRunOut(
+def _to_run_out(job: CrawlJobRecord) -> CrawlRunOut:
+    return CrawlRunOut(
         run_id=job.id,
-        tenant_id=job.tenant_id,
-        source_id=job.source_id,
+        organization_id=job.organization_id,
+        portal_id=job.portal_id,
+        triggered_by_user_id=job.triggered_by_user_id,
         job_type=job.job_type,
         idempotency_key=job.idempotency_key,
         status=job.status,
-        attempts=job.attempts,
-        counts=IngestionCounts(
-            discovered=job.counts_json.get("discovered", 0),
-            created=job.counts_json.get("created", 0),
-            updated=job.counts_json.get("updated", 0),
-            failed=job.counts_json.get("failed", 0),
+        retry_count=job.retry_count,
+        stats=CrawlStats(
+            discovered=job.stats.get("discovered", 0),
+            created=job.stats.get("created", 0),
+            updated=job.stats.get("updated", 0),
+            failed=job.stats.get("failed", 0),
         ),
         error_code=job.error_code,
         error_message=job.error_message,
@@ -46,72 +47,74 @@ def _to_run_out(job: IngestionJobRecord) -> IngestionRunOut:
     )
 
 
-def _to_source_out(source: TenderSourceRecord) -> TenderSourceOut:
-    return TenderSourceOut(
-        id=source.id,
-        tenant_id=source.tenant_id,
-        portal_name=source.portal_name,
-        portal_key=source.portal_key,
-        base_url=source.base_url,
-        allowed_domains=source.allowed_domains,
-        connector_config=source.connector_config,
-        crawl_policy=source.crawl_policy,
-        is_active=source.is_active,
-        created_at=source.created_at,
-        updated_at=source.updated_at,
+def _to_portal_out(portal: PortalRecord) -> PortalOut:
+    return PortalOut(
+        id=portal.id,
+        organization_id=portal.organization_id,
+        created_by_user_id=portal.created_by_user_id,
+        name=portal.name,
+        slug=portal.slug,
+        listing_url=portal.listing_url,
+        allowed_domains=portal.allowed_domains,
+        scraper_config=portal.scraper_config,
+        crawl_limits=portal.crawl_limits,
+        is_active=portal.is_active,
+        created_at=portal.created_at,
+        updated_at=portal.updated_at,
     )
 
 
-@router.post("/sources", response_model=TenderSourceOut, status_code=status.HTTP_201_CREATED)
-def register_source(
-    payload: TenderSourceCreate,
+@router.post("/portals", response_model=PortalOut, status_code=status.HTTP_201_CREATED)
+def register_portal(
+    payload: PortalCreate,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
-) -> TenderSourceOut:
-    """Register or update a permitted tender portal source."""
-    host = (urlparse(str(payload.base_url)).hostname or "").lower()
+) -> PortalOut:
+    """Register or update a permitted tender portal."""
+    host = (urlparse(str(payload.listing_url)).hostname or "").lower()
     if not _host_matches_allowlist(host, payload.allowed_domains):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="base_url host must match allowed_domains.",
+            detail="listing_url host must match allowed_domains.",
         )
 
-    source = tender_repo.create_source(
-        tenant_id=auth.tenant_id,
-        portal_name=payload.portal_name,
-        portal_key=payload.portal_key,
-        base_url=str(payload.base_url),
+    portal = tender_repo.create_portal(
+        organization_id=auth.organization_id,
+        created_by_user_id=auth.user_id,
+        name=payload.name,
+        slug=payload.slug,
+        listing_url=str(payload.listing_url),
         allowed_domains=payload.allowed_domains,
-        connector_config=payload.connector_config,
-        crawl_policy=payload.crawl_policy,
+        scraper_config=payload.scraper_config,
+        crawl_limits=payload.crawl_limits,
     )
-    return _to_source_out(source)
+    return _to_portal_out(portal)
 
 
-@router.get("/sources", response_model=list[TenderSourceOut])
-def list_sources(
+@router.get("/portals", response_model=list[PortalOut])
+def list_portals(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
-) -> list[TenderSourceOut]:
-    """List configured tender sources for the authenticated tenant."""
-    return [_to_source_out(s) for s in tender_repo.list_sources(auth.tenant_id)]
+) -> list[PortalOut]:
+    """List configured portals for the authenticated organization."""
+    return [_to_portal_out(p) for p in tender_repo.list_portals(auth.organization_id)]
 
 
-@router.post("/runs", response_model=IngestionRunOut, status_code=status.HTTP_200_OK)
-def start_ingestion_run(
-    payload: IngestionRunCreate,
+@router.post("/runs", response_model=CrawlRunOut, status_code=status.HTTP_200_OK)
+def start_crawl_run(
+    payload: CrawlRunCreate,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
-) -> IngestionRunOut:
-    """Trigger a deterministic portal crawl for the specified source."""
+) -> CrawlRunOut:
+    """Trigger a deterministic portal crawl for the specified portal."""
     try:
         job = run_portal_crawl(
-            tenant_id=auth.tenant_id,
-            actor_id=auth.actor_id,
-            source_id=payload.source_id,
+            organization_id=auth.organization_id,
+            user_id=auth.user_id,
+            portal_id=payload.portal_id,
             idempotency_key=payload.idempotency_key,
             tender_repo=tender_repo,
             ingestion_repo=ingestion_repo,
@@ -119,7 +122,7 @@ def start_ingestion_run(
             default_max_pages=settings.crawl_max_pages,
             default_max_items=settings.crawl_max_items,
         )
-    except SourceNotFoundError as exc:
+    except PortalNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
@@ -127,17 +130,17 @@ def start_ingestion_run(
     return _to_run_out(job)
 
 
-@router.get("/runs/{run_id}", response_model=IngestionRunOut)
-def get_ingestion_run(
+@router.get("/runs/{run_id}", response_model=CrawlRunOut)
+def get_crawl_run(
     run_id: UUID,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
-) -> IngestionRunOut:
-    """Read crawl status, counts, failures, and timestamps for an ingestion run."""
-    job = ingestion_repo.get_job(auth.tenant_id, run_id)
+) -> CrawlRunOut:
+    """Read crawl status, stats, failures, and timestamps for a crawl run."""
+    job = ingestion_repo.get_job(auth.organization_id, run_id)
     if not job:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Ingestion run not found.",
+            detail="Crawl run not found.",
         )
     return _to_run_out(job)

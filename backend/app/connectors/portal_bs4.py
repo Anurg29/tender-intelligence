@@ -84,7 +84,7 @@ def _normalize_status(raw_status: str | None) -> str:
 
 
 class ConfigurableBs4Connector(TenderConnector):
-    """BeautifulSoup connector driven by per-portal CSS selectors in connector_config."""
+    """BeautifulSoup connector driven by per-portal CSS selectors in scraper_config."""
 
     DEFAULT_SELECTORS: dict[str, str] = {
         "row_selector": "tr.tender-row, .tender-item, article.tender",
@@ -99,9 +99,9 @@ class ConfigurableBs4Connector(TenderConnector):
         "next_page_selector": "a.next-page, a[rel='next']",
     }
 
-    def _selectors(self, connector_config: dict[str, Any]) -> dict[str, str]:
+    def _selectors(self, scraper_config: dict[str, Any]) -> dict[str, str]:
         merged = dict(self.DEFAULT_SELECTORS)
-        for key, value in (connector_config.get("selectors") or {}).items():
+        for key, value in (scraper_config.get("selectors") or {}).items():
             if isinstance(value, str) and value.strip():
                 merged[key] = value.strip()
         return merged
@@ -109,20 +109,20 @@ class ConfigurableBs4Connector(TenderConnector):
     def discover(
         self,
         *,
-        base_url: str,
+        listing_url: str,
         allowed_domains: Sequence[str],
-        connector_config: dict[str, Any],
-        crawl_policy: dict[str, Any],
+        scraper_config: dict[str, Any],
+        crawl_limits: dict[str, Any],
         http_client: SafeHttpClient,
     ) -> list[DiscoveredListingRef]:
-        selectors = self._selectors(connector_config)
-        max_pages = int(crawl_policy.get("max_pages", 3))
-        max_items = int(crawl_policy.get("max_items", 100))
-        listing_mode = str(connector_config.get("listing_mode", "inline_rows"))
+        selectors = self._selectors(scraper_config)
+        max_pages = int(crawl_limits.get("max_pages", 3))
+        max_items = int(crawl_limits.get("max_items", 100))
+        listing_mode = str(scraper_config.get("listing_mode", "inline_rows"))
 
         refs: list[DiscoveredListingRef] = []
         seen_urls: set[str] = set()
-        next_url: str | None = base_url
+        next_url: str | None = listing_url
 
         for _ in range(max_pages):
             if not next_url or len(refs) >= max_items:
@@ -146,9 +146,9 @@ class ConfigurableBs4Connector(TenderConnector):
                 snippet = str(row) if listing_mode == "inline_rows" else None
                 refs.append(
                     DiscoveredListingRef(
-                        notice_url=_HTTP_URL_ADAPTER.validate_python(canonical),
+                        tender_url=_HTTP_URL_ADAPTER.validate_python(canonical),
                         title_hint=title_hint,
-                        portal_reference_hint=ref_hint,
+                        reference_hint=ref_hint,
                         raw_html_snippet=snippet,
                     )
                 )
@@ -161,40 +161,40 @@ class ConfigurableBs4Connector(TenderConnector):
         self,
         *,
         listing_ref: DiscoveredListingRef,
-        portal_id: str,
+        portal_slug: str,
         allowed_domains: Sequence[str],
-        connector_config: dict[str, Any],
+        scraper_config: dict[str, Any],
         http_client: SafeHttpClient,
     ) -> TenderNormalized:
-        selectors = self._selectors(connector_config)
-        notice_url_str = canonicalize_url(str(listing_ref.notice_url))
+        selectors = self._selectors(scraper_config)
+        tender_url_str = canonicalize_url(str(listing_ref.tender_url))
 
         if listing_ref.raw_html_snippet:
             soup = BeautifulSoup(listing_ref.raw_html_snippet, "lxml")
-            resolved_url = notice_url_str
+            resolved_url = tender_url_str
         else:
-            html, resolved_url = http_client.get_text(notice_url_str, allowed_domains)
+            html, resolved_url = http_client.get_text(tender_url_str, allowed_domains)
             soup = BeautifulSoup(html, "lxml")
-            notice_url_str = canonicalize_url(resolved_url)
+            tender_url_str = canonicalize_url(resolved_url)
 
         warnings: list[str] = []
         title = _select_text(soup, selectors["title_selector"]) or listing_ref.title_hint
         if not title:
-            title = f"Tender at {notice_url_str}"
+            title = f"Tender at {tender_url_str}"
             warnings.append("Missing title; used URL fallback.")
 
-        raw_ref = _select_text(soup, selectors["ref_selector"]) or listing_ref.portal_reference_hint
-        tender_reference = normalize_tender_reference(raw_ref, notice_url_str, title)
+        raw_ref = _select_text(soup, selectors["ref_selector"]) or listing_ref.reference_hint
+        reference_number = normalize_tender_reference(raw_ref, tender_url_str, title)
         if not raw_ref:
-            warnings.append("Missing explicit tender_reference; generated deterministic fallback.")
+            warnings.append("Missing explicit reference_number; generated deterministic fallback.")
 
         authority = _select_text(soup, selectors["authority_selector"])
-        publish_date, pub_warn = _parse_date(_select_text(soup, selectors["publish_date_selector"]))
-        deadline, dl_warn = _parse_date(_select_text(soup, selectors["deadline_selector"]))
+        published_at, pub_warn = _parse_date(_select_text(soup, selectors["publish_date_selector"]))
+        deadline_at, dl_warn = _parse_date(_select_text(soup, selectors["deadline_selector"]))
         if pub_warn:
-            warnings.append(f"publish_date: {pub_warn}")
+            warnings.append(f"published_at: {pub_warn}")
         if dl_warn:
-            warnings.append(f"deadline: {dl_warn}")
+            warnings.append(f"deadline_at: {dl_warn}")
 
         status = _normalize_status(_select_text(soup, selectors.get("status_selector")))
 
@@ -209,17 +209,17 @@ class ConfigurableBs4Connector(TenderConnector):
                     doc_links.append(_HTTP_URL_ADAPTER.validate_python(abs_url))
 
         return TenderNormalized(
-            portal_id=portal_id,
+            portal_slug=portal_slug,
             title=title[:500],
-            authority=authority[:300] if authority else None,
-            tender_reference=tender_reference[:160],
-            notice_url=_HTTP_URL_ADAPTER.validate_python(notice_url_str),
-            publish_date=publish_date,
-            deadline=deadline,
+            issuing_authority=authority[:300] if authority else None,
+            reference_number=reference_number[:160],
+            tender_url=_HTTP_URL_ADAPTER.validate_python(tender_url_str),
+            published_at=published_at,
+            deadline_at=deadline_at,
             status=status,
             document_links=doc_links,
             warnings=warnings,
-            raw_metadata={
+            extra_data={
                 "connector": "configurable_bs4",
                 "document_links": [str(u) for u in doc_links],
                 "warnings": warnings,

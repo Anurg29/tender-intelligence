@@ -24,7 +24,13 @@ class Settings(BaseSettings):
     supabase_url: str = Field(default="")
     supabase_service_role_key: str = Field(default="")
     supabase_jwt_secret: str = Field(default="")
+    jwt_expire_minutes: int = Field(default=1440, ge=5, le=43200)
     redis_url: str = Field(default="redis://localhost:6379/0")
+
+    gemini_api_key: str = Field(default="")
+    gemini_model: str = Field(default="gemini-2.5-flash")
+    embedding_model: str = Field(default="intfloat/multilingual-e5-base")
+    embedding_dimension: int = Field(default=768)
 
     allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
 
@@ -35,7 +41,7 @@ class Settings(BaseSettings):
     crawl_user_agent: str = "TenderIntelligenceBot/0.1 (+https://example.invalid/bot)"
 
     allow_dev_auth_bypass: bool = True
-    dev_default_tenant_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
+    dev_default_org_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     dev_default_actor_id: str = "dev-operator"
 
     @field_validator("allow_dev_auth_bypass")
@@ -54,6 +60,11 @@ class Settings(BaseSettings):
         if not self.database_url:
             raise RuntimeError("DATABASE_URL is required but not configured.")
         return self.database_url
+
+    def require_jwt_secret(self) -> str:
+        if not self.supabase_jwt_secret:
+            raise RuntimeError("SUPABASE_JWT_SECRET is required to issue or verify tokens.")
+        return self.supabase_jwt_secret
 
     @property
     def sqlalchemy_database_url(self) -> str:

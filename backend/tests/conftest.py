@@ -9,123 +9,182 @@ from fastapi.testclient import TestClient
 
 from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
-from app.domain.models import IngestionJobRecord, TenderRecord, TenderSourceRecord
-from app.domain.rules import (
-    can_transition_job,
-    decode_tender_cursor,
-    encode_tender_cursor,
-)
+from app.domain.models import CrawlJobRecord, PortalRecord, TenderRecord, UserRecord
+from app.domain.rules import can_transition_job, decode_tender_cursor, encode_tender_cursor
 from app.main import create_app
+from app.repositories.auth_repo import EmailAlreadyExistsError
 from app.schemas.tender import PortalSummaryOut, TenderSummaryOut
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
-class InMemoryTenderRepository:
-    """In-memory test double enforcing the exact uniqueness, join, and keyset rules."""
+class InMemoryAuthRepository:
+    """In-memory test double for organizations and users."""
 
     def __init__(self) -> None:
-        self.sources: dict[UUID, TenderSourceRecord] = {}
-        self.tenders: dict[UUID, TenderRecord] = {}
+        self.users: dict[UUID, UserRecord] = {}
+        self.organizations: dict[UUID, str] = {}
 
-    def create_source(
+    def register_user_with_organization(
         self,
         *,
-        tenant_id: UUID,
-        portal_name: str,
-        portal_key: str,
-        base_url: str,
-        allowed_domains: list[str],
-        connector_config: dict[str, Any],
-        crawl_policy: dict[str, Any],
-    ) -> TenderSourceRecord:
+        email: str,
+        full_name: str,
+        password_hash: str,
+        organization_name: str | None,
+    ) -> UserRecord:
+        for existing in self.users.values():
+            if existing.email == email:
+                raise EmailAlreadyExistsError("An account with this email already exists.")
+        org_id = uuid4()
+        self.organizations[org_id] = (organization_name or f"{full_name}'s Organization").strip()
         now = datetime.now(UTC)
-        for src in self.sources.values():
-            if src.tenant_id == tenant_id and src.portal_key == portal_key:
-                src.portal_name = portal_name
-                src.base_url = base_url
-                src.allowed_domains = list(allowed_domains)
-                src.connector_config = dict(connector_config)
-                src.crawl_policy = dict(crawl_policy)
-                src.updated_at = now
-                return src
-
-        src = TenderSourceRecord(
+        user = UserRecord(
             id=uuid4(),
-            tenant_id=tenant_id,
-            portal_name=portal_name,
-            portal_key=portal_key,
-            base_url=base_url,
-            connector_config=dict(connector_config),
+            organization_id=org_id,
+            email=email,
+            full_name=full_name,
+            password_hash=password_hash,
+            role="admin",
+            is_active=True,
+            last_login_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        self.users[user.id] = user
+        return user
+
+    def get_user_by_email(self, email: str) -> UserRecord | None:
+        for user in self.users.values():
+            if user.email == email:
+                return user
+        return None
+
+    def get_user_by_id(self, organization_id: UUID, user_id: UUID) -> UserRecord | None:
+        user = self.users.get(user_id)
+        if user and user.organization_id == organization_id:
+            return user
+        return None
+
+    def record_login(self, organization_id: UUID, user_id: UUID) -> UserRecord:
+        user = self.users.get(user_id)
+        if not user or user.organization_id != organization_id:
+            raise LookupError("User not found.")
+        now = datetime.now(UTC)
+        user.last_login_at = now
+        user.updated_at = now
+        return user
+
+
+class InMemoryTenderRepository:
+    """In-memory test double enforcing uniqueness, joins, and keyset rules."""
+
+    def __init__(self) -> None:
+        self.portals: dict[UUID, PortalRecord] = {}
+        self.tenders: dict[UUID, TenderRecord] = {}
+
+    def create_portal(
+        self,
+        *,
+        organization_id: UUID,
+        created_by_user_id: UUID | None,
+        name: str,
+        slug: str,
+        listing_url: str,
+        allowed_domains: list[str],
+        scraper_config: dict[str, Any],
+        crawl_limits: dict[str, Any],
+    ) -> PortalRecord:
+        now = datetime.now(UTC)
+        for portal in self.portals.values():
+            if portal.organization_id == organization_id and portal.slug == slug:
+                portal.name = name
+                portal.listing_url = listing_url
+                portal.allowed_domains = list(allowed_domains)
+                portal.scraper_config = dict(scraper_config)
+                portal.crawl_limits = dict(crawl_limits)
+                portal.updated_at = now
+                return portal
+
+        portal = PortalRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            created_by_user_id=created_by_user_id,
+            name=name,
+            slug=slug,
+            listing_url=listing_url,
+            scraper_config=dict(scraper_config),
             allowed_domains=list(allowed_domains),
-            crawl_policy=dict(crawl_policy),
+            crawl_limits=dict(crawl_limits),
             is_active=True,
             created_at=now,
             updated_at=now,
         )
-        self.sources[src.id] = src
-        return src
+        self.portals[portal.id] = portal
+        return portal
 
-    def get_source(self, tenant_id: UUID, source_id: UUID) -> TenderSourceRecord | None:
-        src = self.sources.get(source_id)
-        if src and src.tenant_id == tenant_id:
-            return src
+    def get_portal(self, organization_id: UUID, portal_id: UUID) -> PortalRecord | None:
+        portal = self.portals.get(portal_id)
+        if portal and portal.organization_id == organization_id:
+            return portal
         return None
 
-    def list_sources(self, tenant_id: UUID) -> list[TenderSourceRecord]:
-        return [s for s in self.sources.values() if s.tenant_id == tenant_id]
+    def list_portals(self, organization_id: UUID) -> list[PortalRecord]:
+        return [p for p in self.portals.values() if p.organization_id == organization_id]
 
     def upsert_tender(
         self,
         *,
-        tenant_id: UUID,
-        source_id: UUID | None,
-        portal_id: str,
+        organization_id: UUID,
+        portal_id: UUID | None,
+        created_by_user_id: UUID | None,
+        portal_slug: str,
         title: str,
-        authority: str | None,
-        tender_reference: str,
-        notice_url: str,
-        publish_date: datetime | None,
-        deadline: datetime | None,
+        issuing_authority: str | None,
+        reference_number: str,
+        tender_url: str,
+        published_at: datetime | None,
+        deadline_at: datetime | None,
         status: str,
-        raw_metadata: dict[str, Any],
+        extra_data: dict[str, Any],
     ) -> tuple[TenderRecord, bool]:
         now = datetime.now(UTC)
         for existing in self.tenders.values():
-            if existing.tenant_id != tenant_id:
+            if existing.organization_id != organization_id:
                 continue
             same_ref = (
-                existing.portal_id == portal_id
-                and existing.tender_reference == tender_reference
+                existing.portal_slug == portal_slug
+                and existing.reference_number == reference_number
             )
-            same_url = existing.notice_url == notice_url
+            same_url = existing.tender_url == tender_url
             if same_ref or same_url:
-                existing.source_id = source_id or existing.source_id
+                existing.portal_id = portal_id or existing.portal_id
                 existing.title = title
-                existing.authority = authority or existing.authority
-                existing.tender_reference = tender_reference
-                existing.notice_url = notice_url
-                existing.publish_date = publish_date or existing.publish_date
-                existing.deadline = deadline or existing.deadline
+                existing.issuing_authority = issuing_authority or existing.issuing_authority
+                existing.reference_number = reference_number
+                existing.tender_url = tender_url
+                existing.published_at = published_at or existing.published_at
+                existing.deadline_at = deadline_at or existing.deadline_at
                 existing.status = status
-                existing.raw_metadata = dict(raw_metadata)
+                existing.extra_data = dict(extra_data)
                 existing.last_crawled_at = now
                 existing.updated_at = now
                 return existing, False
 
         rec = TenderRecord(
             id=uuid4(),
-            tenant_id=tenant_id,
-            source_id=source_id,
+            organization_id=organization_id,
             portal_id=portal_id,
+            created_by_user_id=created_by_user_id,
+            portal_slug=portal_slug,
             title=title,
-            authority=authority,
-            tender_reference=tender_reference,
-            notice_url=notice_url,
-            publish_date=publish_date,
-            deadline=deadline,
+            issuing_authority=issuing_authority,
+            reference_number=reference_number,
+            tender_url=tender_url,
+            published_at=published_at,
+            deadline_at=deadline_at,
             status=status,
-            raw_metadata=dict(raw_metadata),
+            extra_data=dict(extra_data),
             first_seen_at=now,
             last_crawled_at=now,
             created_at=now,
@@ -134,30 +193,30 @@ class InMemoryTenderRepository:
         self.tenders[rec.id] = rec
         return rec, True
 
-    def get_tender_with_source(
-        self, tenant_id: UUID, tender_id: UUID
-    ) -> tuple[TenderRecord, TenderSourceRecord | None] | None:
+    def get_tender_with_portal(
+        self, organization_id: UUID, tender_id: UUID
+    ) -> tuple[TenderRecord, PortalRecord | None] | None:
         rec = self.tenders.get(tender_id)
-        if not rec or rec.tenant_id != tenant_id:
+        if not rec or rec.organization_id != organization_id:
             return None
-        src = self.sources.get(rec.source_id) if rec.source_id else None
-        return rec, src
+        portal = self.portals.get(rec.portal_id) if rec.portal_id else None
+        return rec, portal
 
     def list_tenders_paginated(
         self,
-        tenant_id: UUID,
+        organization_id: UUID,
         *,
         status: str | None = None,
-        portal_id: str | None = None,
+        portal_slug: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
         rows = [
             t
             for t in self.tenders.values()
-            if t.tenant_id == tenant_id
+            if t.organization_id == organization_id
             and (status is None or t.status == status)
-            and (portal_id is None or t.portal_id == portal_id)
+            and (portal_slug is None or t.portal_slug == portal_slug)
         ]
         rows.sort(key=lambda r: (r.last_crawled_at, r.id), reverse=True)
         if cursor:
@@ -173,27 +232,129 @@ class InMemoryTenderRepository:
         return page, next_cursor, has_more
 
 
+class InMemoryIngestionRepository:
+    """In-memory test double for crawl_jobs and activity_logs."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[UUID, CrawlJobRecord] = {}
+        self.activity_logs: list[dict[str, Any]] = []
+
+    def create_or_get_job(
+        self,
+        *,
+        organization_id: UUID,
+        portal_id: UUID | None,
+        triggered_by_user_id: UUID | None,
+        job_type: str,
+        idempotency_key: str,
+    ) -> tuple[CrawlJobRecord, bool]:
+        for job in self.jobs.values():
+            if job.organization_id == organization_id and job.idempotency_key == idempotency_key:
+                return job, False
+
+        job = CrawlJobRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            portal_id=portal_id,
+            triggered_by_user_id=triggered_by_user_id,
+            job_type=job_type,
+            idempotency_key=idempotency_key,
+            status="queued",
+            retry_count=0,
+            stats={"discovered": 0, "created": 0, "updated": 0, "failed": 0},
+            created_at=datetime.now(UTC),
+        )
+        self.jobs[job.id] = job
+        return job, True
+
+    def update_job_status(
+        self,
+        *,
+        organization_id: UUID,
+        job_id: UUID,
+        next_status: str,
+        stats: dict[str, int] | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> CrawlJobRecord:
+        job = self.jobs.get(job_id)
+        if not job or job.organization_id != organization_id:
+            raise LookupError(f"Job {job_id} not found.")
+        if not can_transition_job(job.status, next_status):
+            raise ValueError(f"Invalid transition {job.status} -> {next_status}")
+        now = datetime.now(UTC)
+        job.status = next_status
+        if next_status == "running":
+            job.retry_count += 1
+            job.started_at = now
+        if next_status in ("succeeded", "failed", "permanently_failed"):
+            job.finished_at = now
+        if stats is not None:
+            job.stats = dict(stats)
+        job.error_code = error_code
+        job.error_message = error_message
+        return job
+
+    def get_job(self, organization_id: UUID, job_id: UUID) -> CrawlJobRecord | None:
+        job = self.jobs.get(job_id)
+        if job and job.organization_id == organization_id:
+            return job
+        return None
+
+    def log_activity(
+        self,
+        *,
+        organization_id: UUID,
+        user_id: UUID | None,
+        action: str,
+        entity_type: str,
+        entity_id: UUID | None,
+        tender_id: UUID | None = None,
+        portal_id: UUID | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.activity_logs.append(
+            {
+                "organization_id": organization_id,
+                "user_id": user_id,
+                "tender_id": tender_id,
+                "portal_id": portal_id,
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "details": details or {},
+            }
+        )
+
+
 class InMemoryReportingRepository:
-    """In-memory reporting repository mirroring optimized SQL CTE summary."""
+    """In-memory reporting & activity-driven suggestion test double."""
 
-    def __init__(self, tender_repo: InMemoryTenderRepository) -> None:
+    def __init__(
+        self,
+        tender_repo: InMemoryTenderRepository,
+        ingestion_repo: InMemoryIngestionRepository,
+    ) -> None:
         self._tender_repo = tender_repo
+        self._ingestion_repo = ingestion_repo
 
-    def get_tender_summary(self, tenant_id: UUID) -> TenderSummaryOut:
-        rows = [t for t in self._tender_repo.tenders.values() if t.tenant_id == tenant_id]
+    def get_tender_summary(self, organization_id: UUID) -> TenderSummaryOut:
+        rows = [
+            t for t in self._tender_repo.tenders.values() if t.organization_id == organization_id
+        ]
         now = datetime.now(UTC)
         horizon = now + timedelta(days=7)
         by_portal_map: dict[str, list[TenderRecord]] = {}
         for row in rows:
-            by_portal_map.setdefault(row.portal_id, []).append(row)
+            by_portal_map.setdefault(row.portal_slug, []).append(row)
 
         by_portal = [
             PortalSummaryOut(
-                portal_id=pid,
+                portal_slug=slug,
                 total=len(items),
                 open_count=sum(1 for i in items if i.status == "open"),
             )
-            for pid, items in sorted(by_portal_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            for slug, items in sorted(by_portal_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ]
         return TenderSummaryOut(
             total_tenders=len(rows),
@@ -204,100 +365,65 @@ class InMemoryReportingRepository:
             closing_within_7_days=sum(
                 1
                 for r in rows
-                if r.status == "open" and r.deadline is not None and now <= r.deadline <= horizon
+                if r.status == "open"
+                and r.deadline_at is not None
+                and now <= r.deadline_at <= horizon
             ),
             latest_crawled_at=max((r.last_crawled_at for r in rows), default=None),
             by_portal=by_portal,
         )
 
-
-class InMemoryIngestionRepository:
-    """In-memory test double for ingestion_jobs and audit_logs."""
-
-    def __init__(self) -> None:
-        self.jobs: dict[UUID, IngestionJobRecord] = {}
-        self.audit_logs: list[dict[str, Any]] = []
-
-    def create_or_get_job(
+    def get_suggested_tenders(
         self,
         *,
-        tenant_id: UUID,
-        source_id: UUID | None,
-        job_type: str,
-        idempotency_key: str,
-    ) -> tuple[IngestionJobRecord, bool]:
-        for job in self.jobs.values():
-            if job.tenant_id == tenant_id and job.idempotency_key == idempotency_key:
-                return job, False
+        organization_id: UUID,
+        user_id: UUID | None,
+        limit: int = 10,
+    ) -> list[tuple[TenderRecord, int, str]]:
+        auth_scores: dict[str, int] = {}
+        portal_scores: dict[str, int] = {}
+        excluded: set[UUID] = set()
 
-        job = IngestionJobRecord(
-            id=uuid4(),
-            tenant_id=tenant_id,
-            source_id=source_id,
-            job_type=job_type,
-            idempotency_key=idempotency_key,
-            status="queued",
-            attempts=0,
-            counts_json={"discovered": 0, "created": 0, "updated": 0, "failed": 0},
-            created_at=datetime.now(UTC),
-        )
-        self.jobs[job.id] = job
-        return job, True
+        for act in self._ingestion_repo.activity_logs:
+            if act["organization_id"] != organization_id or user_id is None:
+                continue
+            if act["user_id"] != user_id:
+                continue
+            tid = act["tender_id"]
+            if tid and act["action"] in ("tender.viewed", "tender.saved", "tender.dismissed"):
+                excluded.add(tid)
+            if tid and act["action"] in ("tender.viewed", "tender.saved"):
+                tender = self._tender_repo.tenders.get(tid)
+                if tender:
+                    w = 3 if act["action"] == "tender.saved" else 1
+                    if tender.issuing_authority:
+                        auth_scores[tender.issuing_authority] = (
+                            auth_scores.get(tender.issuing_authority, 0) + w
+                        )
+                    portal_scores[tender.portal_slug] = (
+                        portal_scores.get(tender.portal_slug, 0) + w
+                    )
 
-    def update_job_status(
-        self,
-        *,
-        tenant_id: UUID,
-        job_id: UUID,
-        next_status: str,
-        counts: dict[str, int] | None = None,
-        error_code: str | None = None,
-        error_message: str | None = None,
-    ) -> IngestionJobRecord:
-        job = self.jobs.get(job_id)
-        if not job or job.tenant_id != tenant_id:
-            raise LookupError(f"Job {job_id} not found.")
-        if not can_transition_job(job.status, next_status):
-            raise ValueError(f"Invalid transition {job.status} -> {next_status}")
-        now = datetime.now(UTC)
-        job.status = next_status
-        if next_status == "running":
-            job.attempts += 1
-            job.started_at = now
-        if next_status in ("succeeded", "failed", "permanently_failed"):
-            job.finished_at = now
-        if counts is not None:
-            job.counts_json = dict(counts)
-        job.error_code = error_code
-        job.error_message = error_message
-        return job
+        scored: list[tuple[TenderRecord, int, str]] = []
+        for t in self._tender_repo.tenders.values():
+            if t.organization_id != organization_id or t.status != "open" or t.id in excluded:
+                continue
+            a_sc = auth_scores.get(t.issuing_authority or "", 0)
+            p_sc = portal_scores.get(t.portal_slug, 0)
+            total_score = a_sc * 2 + p_sc
+            reason = (
+                f"Matches authority: {t.issuing_authority}"
+                if a_sc > 0
+                else (
+                    f"Matches active portal: {t.portal_slug}"
+                    if p_sc > 0
+                    else "Recent open tender"
+                )
+            )
+            scored.append((t, total_score, reason))
 
-    def get_job(self, tenant_id: UUID, job_id: UUID) -> IngestionJobRecord | None:
-        job = self.jobs.get(job_id)
-        if job and job.tenant_id == tenant_id:
-            return job
-        return None
-
-    def write_audit_log(
-        self,
-        *,
-        tenant_id: UUID,
-        actor_id: str,
-        action: str,
-        resource_type: str,
-        resource_id: UUID | None,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        self.audit_logs.append(
-            {
-                "tenant_id": tenant_id,
-                "actor_id": actor_id,
-                "action": action,
-                "resource_type": resource_type,
-                "resource_id": resource_id,
-                "metadata": metadata or {},
-            }
-        )
+        scored.sort(key=lambda item: (item[1], item[0].last_crawled_at), reverse=True)
+        return scored[:limit]
 
 
 def public_dns_resolver(host: str, _port: int | None) -> list[str]:
@@ -315,12 +441,19 @@ def sample_portal_html() -> str:
 
 @pytest.fixture()
 def test_client() -> Iterator[TestClient]:
-    settings = Settings(app_env="test", database_url="", allow_dev_auth_bypass=True)
+    settings = Settings(
+        app_env="test",
+        database_url="",
+        supabase_jwt_secret="test-secret-minimum-32-bytes-long-1234",
+        allow_dev_auth_bypass=True,
+    )
     app = create_app(settings)
     tender_repo = InMemoryTenderRepository()
+    ingestion_repo = InMemoryIngestionRepository()
+    app.state.auth_repo = InMemoryAuthRepository()
     app.state.tender_repo = tender_repo
-    app.state.reporting_repo = InMemoryReportingRepository(tender_repo)
-    app.state.ingestion_repo = InMemoryIngestionRepository()
+    app.state.ingestion_repo = ingestion_repo
+    app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo)
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:
         yield client

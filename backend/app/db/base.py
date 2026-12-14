@@ -23,9 +23,9 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
-def set_tenant_context(session: Session, tenant_id: UUID) -> None:
-    """Bind verified tenant_id to current transaction for PostgreSQL RLS."""
+def set_organization_context(session: Session, organization_id: UUID) -> None:
+    """Bind verified organization_id to current transaction for PostgreSQL RLS."""
     session.execute(
-        text("SELECT set_config('request.jwt.claim.tenant_id', :tenant_id, true)"),
-        {"tenant_id": str(tenant_id)},
+        text("SELECT set_config('request.jwt.claim.organization_id', :org_id, true)"),
+        {"org_id": str(organization_id)},
     )

@@ -5,15 +5,16 @@ from uuid import UUID
 
 
 @dataclass(slots=True)
-class TenderSourceRecord:
+class PortalRecord:
     id: UUID
-    tenant_id: UUID
-    portal_name: str
-    portal_key: str
-    base_url: str
-    connector_config: dict[str, Any]
+    organization_id: UUID
+    created_by_user_id: UUID | None
+    name: str
+    slug: str
+    listing_url: str
+    scraper_config: dict[str, Any]
     allowed_domains: list[str]
-    crawl_policy: dict[str, Any]
+    crawl_limits: dict[str, Any]
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -22,17 +23,18 @@ class TenderSourceRecord:
 @dataclass(slots=True)
 class TenderRecord:
     id: UUID
-    tenant_id: UUID
-    source_id: UUID | None
-    portal_id: str
+    organization_id: UUID
+    portal_id: UUID | None
+    created_by_user_id: UUID | None
+    portal_slug: str
     title: str
-    authority: str | None
-    tender_reference: str
-    notice_url: str
-    publish_date: datetime | None
-    deadline: datetime | None
+    issuing_authority: str | None
+    reference_number: str
+    tender_url: str
+    published_at: datetime | None
+    deadline_at: datetime | None
     status: str
-    raw_metadata: dict[str, Any]
+    extra_data: dict[str, Any]
     first_seen_at: datetime
     last_crawled_at: datetime
     created_at: datetime
@@ -40,17 +42,32 @@ class TenderRecord:
 
 
 @dataclass(slots=True)
-class IngestionJobRecord:
+class CrawlJobRecord:
     id: UUID
-    tenant_id: UUID
-    source_id: UUID | None
+    organization_id: UUID
+    portal_id: UUID | None
+    triggered_by_user_id: UUID | None
     job_type: str
     idempotency_key: str
     status: str
-    attempts: int
-    counts_json: dict[str, int] = field(default_factory=dict)
+    retry_count: int
+    stats: dict[str, int] = field(default_factory=dict)
     error_code: str | None = None
     error_message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
     created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class UserRecord:
+    id: UUID
+    organization_id: UUID
+    email: str
+    full_name: str
+    password_hash: str
+    role: str
+    is_active: bool
+    last_login_at: datetime | None
+    created_at: datetime
+    updated_at: datetime

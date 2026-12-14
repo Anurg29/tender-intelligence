@@ -5,89 +5,93 @@ from uuid import UUID
 from sqlalchemy import or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.db.models import Tender, TenderSource
-from app.domain.models import TenderRecord, TenderSourceRecord
+from app.db.models import Portal, Tender
+from app.domain.models import PortalRecord, TenderRecord
 from app.domain.rules import decode_tender_cursor, encode_tender_cursor
 
 
 class TenderRepositoryProtocol(Protocol):
-    def create_source(
+    def create_portal(
         self,
         *,
-        tenant_id: UUID,
-        portal_name: str,
-        portal_key: str,
-        base_url: str,
+        organization_id: UUID,
+        created_by_user_id: UUID | None,
+        name: str,
+        slug: str,
+        listing_url: str,
         allowed_domains: list[str],
-        connector_config: dict[str, Any],
-        crawl_policy: dict[str, Any],
-    ) -> TenderSourceRecord: ...
+        scraper_config: dict[str, Any],
+        crawl_limits: dict[str, Any],
+    ) -> PortalRecord: ...
 
-    def get_source(self, tenant_id: UUID, source_id: UUID) -> TenderSourceRecord | None: ...
+    def get_portal(self, organization_id: UUID, portal_id: UUID) -> PortalRecord | None: ...
 
-    def list_sources(self, tenant_id: UUID) -> list[TenderSourceRecord]: ...
+    def list_portals(self, organization_id: UUID) -> list[PortalRecord]: ...
 
     def upsert_tender(
         self,
         *,
-        tenant_id: UUID,
-        source_id: UUID | None,
-        portal_id: str,
+        organization_id: UUID,
+        portal_id: UUID | None,
+        created_by_user_id: UUID | None,
+        portal_slug: str,
         title: str,
-        authority: str | None,
-        tender_reference: str,
-        notice_url: str,
-        publish_date: datetime | None,
-        deadline: datetime | None,
+        issuing_authority: str | None,
+        reference_number: str,
+        tender_url: str,
+        published_at: datetime | None,
+        deadline_at: datetime | None,
         status: str,
-        raw_metadata: dict[str, Any],
+        extra_data: dict[str, Any],
     ) -> tuple[TenderRecord, bool]: ...
 
-    def get_tender_with_source(
-        self, tenant_id: UUID, tender_id: UUID
-    ) -> tuple[TenderRecord, TenderSourceRecord | None] | None: ...
+    def get_tender_with_portal(
+        self, organization_id: UUID, tender_id: UUID
+    ) -> tuple[TenderRecord, PortalRecord | None] | None: ...
 
     def list_tenders_paginated(
         self,
-        tenant_id: UUID,
+        organization_id: UUID,
         *,
         status: str | None = None,
-        portal_id: str | None = None,
+        portal_slug: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]: ...
 
 
-def _orm_to_source(src: TenderSource) -> TenderSourceRecord:
-    return TenderSourceRecord(
-        id=src.id,
-        tenant_id=src.tenant_id,
-        portal_name=src.portal_name,
-        portal_key=src.portal_key,
-        base_url=src.base_url,
-        connector_config=dict(src.connector_config or {}),
-        allowed_domains=list(src.allowed_domains or []),
-        crawl_policy=dict(src.crawl_policy or {}),
-        is_active=src.is_active,
-        created_at=src.created_at,
-        updated_at=src.updated_at,
+def _orm_to_portal(portal: Portal) -> PortalRecord:
+    return PortalRecord(
+        id=portal.id,
+        organization_id=portal.organization_id,
+        created_by_user_id=portal.created_by_user_id,
+        name=portal.name,
+        slug=portal.slug,
+        listing_url=portal.listing_url,
+        scraper_config=dict(portal.scraper_config or {}),
+        allowed_domains=list(portal.allowed_domains or []),
+        crawl_limits=dict(portal.crawl_limits or {}),
+        is_active=portal.is_active,
+        created_at=portal.created_at,
+        updated_at=portal.updated_at,
     )
 
 
 def _orm_to_tender(row: Tender) -> TenderRecord:
     return TenderRecord(
         id=row.id,
-        tenant_id=row.tenant_id,
-        source_id=row.source_id,
+        organization_id=row.organization_id,
         portal_id=row.portal_id,
+        created_by_user_id=row.created_by_user_id,
+        portal_slug=row.portal_slug,
         title=row.title,
-        authority=row.authority,
-        tender_reference=row.tender_reference,
-        notice_url=row.notice_url,
-        publish_date=row.publish_date,
-        deadline=row.deadline,
+        issuing_authority=row.issuing_authority,
+        reference_number=row.reference_number,
+        tender_url=row.tender_url,
+        published_at=row.published_at,
+        deadline_at=row.deadline_at,
         status=row.status,
-        raw_metadata=dict(row.raw_metadata or {}),
+        extra_data=dict(row.extra_data or {}),
         first_seen_at=row.first_seen_at,
         last_crawled_at=row.last_crawled_at,
         created_at=row.created_at,
@@ -96,94 +100,98 @@ def _orm_to_tender(row: Tender) -> TenderRecord:
 
 
 class SqlAlchemyTenderRepository:
-    """SQLAlchemy 2.0 ORM repository for tender_sources and tenders."""
+    """SQLAlchemy 2.0 ORM repository for portals and tenders."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def create_source(
+    def create_portal(
         self,
         *,
-        tenant_id: UUID,
-        portal_name: str,
-        portal_key: str,
-        base_url: str,
+        organization_id: UUID,
+        created_by_user_id: UUID | None,
+        name: str,
+        slug: str,
+        listing_url: str,
         allowed_domains: list[str],
-        connector_config: dict[str, Any],
-        crawl_policy: dict[str, Any],
-    ) -> TenderSourceRecord:
+        scraper_config: dict[str, Any],
+        crawl_limits: dict[str, Any],
+    ) -> PortalRecord:
         existing = self._session.scalars(
-            select(TenderSource).where(
-                TenderSource.tenant_id == tenant_id,
-                TenderSource.portal_key == portal_key,
+            select(Portal).where(
+                Portal.organization_id == organization_id,
+                Portal.slug == slug,
             )
         ).first()
 
         now = datetime.now(UTC)
         if existing:
-            existing.portal_name = portal_name
-            existing.base_url = base_url
+            existing.name = name
+            existing.listing_url = listing_url
             existing.allowed_domains = list(allowed_domains)
-            existing.connector_config = dict(connector_config)
-            existing.crawl_policy = dict(crawl_policy)
+            existing.scraper_config = dict(scraper_config)
+            existing.crawl_limits = dict(crawl_limits)
             existing.updated_at = now
             self._session.flush()
             self._session.refresh(existing)
-            return _orm_to_source(existing)
+            return _orm_to_portal(existing)
 
-        src = TenderSource(
-            tenant_id=tenant_id,
-            portal_name=portal_name,
-            portal_key=portal_key,
-            base_url=base_url,
+        portal = Portal(
+            organization_id=organization_id,
+            created_by_user_id=created_by_user_id,
+            name=name,
+            slug=slug,
+            listing_url=listing_url,
             allowed_domains=list(allowed_domains),
-            connector_config=dict(connector_config),
-            crawl_policy=dict(crawl_policy),
+            scraper_config=dict(scraper_config),
+            crawl_limits=dict(crawl_limits),
         )
-        self._session.add(src)
+        self._session.add(portal)
         self._session.flush()
-        self._session.refresh(src)
-        return _orm_to_source(src)
+        self._session.refresh(portal)
+        return _orm_to_portal(portal)
 
-    def get_source(self, tenant_id: UUID, source_id: UUID) -> TenderSourceRecord | None:
-        src = self._session.scalars(
-            select(TenderSource).where(
-                TenderSource.tenant_id == tenant_id,
-                TenderSource.id == source_id,
+    def get_portal(self, organization_id: UUID, portal_id: UUID) -> PortalRecord | None:
+        portal = self._session.scalars(
+            select(Portal).where(
+                Portal.organization_id == organization_id,
+                Portal.id == portal_id,
             )
         ).first()
-        return _orm_to_source(src) if src else None
+        return _orm_to_portal(portal) if portal else None
 
-    def list_sources(self, tenant_id: UUID) -> list[TenderSourceRecord]:
+    def list_portals(self, organization_id: UUID) -> list[PortalRecord]:
         rows = self._session.scalars(
-            select(TenderSource)
-            .where(TenderSource.tenant_id == tenant_id)
-            .order_by(TenderSource.created_at.desc())
+            select(Portal)
+            .where(Portal.organization_id == organization_id)
+            .order_by(Portal.created_at.desc())
         ).all()
-        return [_orm_to_source(r) for r in rows]
+        return [_orm_to_portal(r) for r in rows]
 
     def upsert_tender(
         self,
         *,
-        tenant_id: UUID,
-        source_id: UUID | None,
-        portal_id: str,
+        organization_id: UUID,
+        portal_id: UUID | None,
+        created_by_user_id: UUID | None,
+        portal_slug: str,
         title: str,
-        authority: str | None,
-        tender_reference: str,
-        notice_url: str,
-        publish_date: datetime | None,
-        deadline: datetime | None,
+        issuing_authority: str | None,
+        reference_number: str,
+        tender_url: str,
+        published_at: datetime | None,
+        deadline_at: datetime | None,
         status: str,
-        raw_metadata: dict[str, Any],
+        extra_data: dict[str, Any],
     ) -> tuple[TenderRecord, bool]:
         existing = self._session.scalars(
             select(Tender)
             .where(
-                Tender.tenant_id == tenant_id,
+                Tender.organization_id == organization_id,
                 or_(
-                    (Tender.portal_id == portal_id) & (Tender.tender_reference == tender_reference),
-                    Tender.notice_url == notice_url,
+                    (Tender.portal_slug == portal_slug)
+                    & (Tender.reference_number == reference_number),
+                    Tender.tender_url == tender_url,
                 ),
             )
             .with_for_update()
@@ -191,15 +199,15 @@ class SqlAlchemyTenderRepository:
 
         now = datetime.now(UTC)
         if existing:
-            existing.source_id = source_id or existing.source_id
+            existing.portal_id = portal_id or existing.portal_id
             existing.title = title
-            existing.authority = authority or existing.authority
-            existing.tender_reference = tender_reference
-            existing.notice_url = notice_url
-            existing.publish_date = publish_date or existing.publish_date
-            existing.deadline = deadline or existing.deadline
+            existing.issuing_authority = issuing_authority or existing.issuing_authority
+            existing.reference_number = reference_number
+            existing.tender_url = tender_url
+            existing.published_at = published_at or existing.published_at
+            existing.deadline_at = deadline_at or existing.deadline_at
             existing.status = status
-            existing.raw_metadata = dict(raw_metadata)
+            existing.extra_data = dict(extra_data)
             existing.last_crawled_at = now
             existing.updated_at = now
             self._session.flush()
@@ -207,17 +215,18 @@ class SqlAlchemyTenderRepository:
             return _orm_to_tender(existing), False
 
         row = Tender(
-            tenant_id=tenant_id,
-            source_id=source_id,
+            organization_id=organization_id,
             portal_id=portal_id,
+            created_by_user_id=created_by_user_id,
+            portal_slug=portal_slug,
             title=title,
-            authority=authority,
-            tender_reference=tender_reference,
-            notice_url=notice_url,
-            publish_date=publish_date,
-            deadline=deadline,
+            issuing_authority=issuing_authority,
+            reference_number=reference_number,
+            tender_url=tender_url,
+            published_at=published_at,
+            deadline_at=deadline_at,
             status=status,
-            raw_metadata=dict(raw_metadata),
+            extra_data=dict(extra_data),
             first_seen_at=now,
             last_crawled_at=now,
         )
@@ -226,36 +235,36 @@ class SqlAlchemyTenderRepository:
         self._session.refresh(row)
         return _orm_to_tender(row), True
 
-    def get_tender_with_source(
-        self, tenant_id: UUID, tender_id: UUID
-    ) -> tuple[TenderRecord, TenderSourceRecord | None] | None:
-        """Fetch a tender joined with its originating TenderSource."""
+    def get_tender_with_portal(
+        self, organization_id: UUID, tender_id: UUID
+    ) -> tuple[TenderRecord, PortalRecord | None] | None:
+        """Fetch a tender joined with its originating Portal."""
         stmt = (
-            select(Tender, TenderSource)
-            .outerjoin(TenderSource, Tender.source_id == TenderSource.id)
-            .where(Tender.tenant_id == tenant_id, Tender.id == tender_id)
+            select(Tender, Portal)
+            .outerjoin(Portal, Tender.portal_id == Portal.id)
+            .where(Tender.organization_id == organization_id, Tender.id == tender_id)
         )
         pair = self._session.execute(stmt).first()
         if not pair:
             return None
-        tender_row, source_row = pair[0], pair[1]
-        return _orm_to_tender(tender_row), (_orm_to_source(source_row) if source_row else None)
+        tender_row, portal_row = pair[0], pair[1]
+        return _orm_to_tender(tender_row), (_orm_to_portal(portal_row) if portal_row else None)
 
     def list_tenders_paginated(
         self,
-        tenant_id: UUID,
+        organization_id: UUID,
         *,
         status: str | None = None,
-        portal_id: str | None = None,
+        portal_slug: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
         """Keyset-paginated tender listing ordered by (last_crawled_at DESC, id DESC)."""
-        stmt = select(Tender).where(Tender.tenant_id == tenant_id)
+        stmt = select(Tender).where(Tender.organization_id == organization_id)
         if status:
             stmt = stmt.where(Tender.status == status)
-        if portal_id:
-            stmt = stmt.where(Tender.portal_id == portal_id)
+        if portal_slug:
+            stmt = stmt.where(Tender.portal_slug == portal_slug)
         if cursor:
             cursor_ts, cursor_id = decode_tender_cursor(cursor)
             stmt = stmt.where(tuple_(Tender.last_crawled_at, Tender.id) < (cursor_ts, cursor_id))

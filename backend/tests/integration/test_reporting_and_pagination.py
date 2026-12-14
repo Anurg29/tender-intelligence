@@ -5,18 +5,17 @@ from fastapi.testclient import TestClient
 
 
 def test_keyset_pagination_and_summary_reporting(test_client: TestClient) -> None:
-    tenant_id = str(uuid4())
-    headers = {"X-Dev-Tenant-Id": tenant_id}
+    org_id = str(uuid4())
+    headers = {"X-Dev-Org-Id": org_id}
     now = datetime.now(UTC)
 
-    # Register source so join metadata is populated on GET /tenders/{id}
-    src = test_client.post(
-        "/api/v1/ingestion/sources",
+    portal = test_client.post(
+        "/api/v1/ingestion/portals",
         headers=headers,
         json={
-            "portal_name": "National Portal",
-            "portal_key": "nat_portal",
-            "base_url": "https://portal.example.org/list",
+            "name": "National Portal",
+            "slug": "nat_portal",
+            "listing_url": "https://portal.example.org/list",
             "allowed_domains": ["portal.example.org"],
         },
     ).json()
@@ -24,30 +23,28 @@ def test_keyset_pagination_and_summary_reporting(test_client: TestClient) -> Non
     created_ids: list[str] = []
     statuses = ["open", "open", "closed", "amended", "cancelled"]
     for idx, st in enumerate(statuses):
-        deadline = (now + timedelta(days=3)).isoformat() if idx == 0 else None
+        deadline_at = (now + timedelta(days=3)).isoformat() if idx == 0 else None
         resp = test_client.post(
             "/api/v1/tenders",
             headers=headers,
             json={
-                "portal_id": "nat_portal" if idx < 4 else "state_portal",
-                "source_id": src["id"] if idx == 0 else None,
+                "portal_slug": "nat_portal" if idx < 4 else "state_portal",
+                "portal_id": portal["id"] if idx == 0 else None,
                 "title": f"Tender Item {idx}",
-                "tender_reference": f"REF-{idx}",
-                "notice_url": f"https://portal.example.org/tenders/{idx}",
-                "deadline": deadline,
+                "reference_number": f"REF-{idx}",
+                "tender_url": f"https://portal.example.org/tenders/{idx}",
+                "deadline_at": deadline_at,
                 "status": st,
             },
         )
         assert resp.status_code == 200
         created_ids.append(resp.json()["id"])
 
-    # Detail join check
     detail = test_client.get(f"/api/v1/tenders/{created_ids[0]}", headers=headers)
     assert detail.status_code == 200
-    assert detail.json()["source_portal_name"] == "National Portal"
-    assert detail.json()["source_base_url"] == "https://portal.example.org/list"
+    assert detail.json()["portal_name"] == "National Portal"
+    assert detail.json()["portal_listing_url"] == "https://portal.example.org/list"
 
-    # Keyset pagination across limit=2 pages (5 items -> 2 + 2 + 1)
     seen: list[str] = []
     cursor: str | None = None
     for expected_count, expected_more in [(2, True), (2, True), (1, False)]:
@@ -63,13 +60,11 @@ def test_keyset_pagination_and_summary_reporting(test_client: TestClient) -> Non
     assert len(seen) == 5
     assert set(seen) == set(created_ids)
 
-    # Malformed cursor rejected cleanly with 400
     bad_cursor = test_client.get(
         "/api/v1/tenders", headers=headers, params={"cursor": "bad-cursor"}
     )
     assert bad_cursor.status_code == 400
 
-    # Summary reporting endpoint
     summary = test_client.get("/api/v1/tenders/summary", headers=headers)
     assert summary.status_code == 200
     s = summary.json()
@@ -79,5 +74,5 @@ def test_keyset_pagination_and_summary_reporting(test_client: TestClient) -> Non
     assert s["amended_count"] == 1
     assert s["cancelled_count"] == 1
     assert s["closing_within_7_days"] == 1
-    assert s["by_portal"][0]["portal_id"] == "nat_portal"
+    assert s["by_portal"][0]["portal_slug"] == "nat_portal"
     assert s["by_portal"][0]["total"] == 4

@@ -1,8 +1,8 @@
-"""Enable PostgreSQL Row Level Security across all tenant-owned tables.
+"""Enable PostgreSQL Row Level Security across all organization-owned tables.
 
 Revision ID: 0002_rls_policies
-Revises: 0001_week1_core_and_pgvector
-Create Date: 2026-12-14 22:41:00
+Revises: 0001_linked_core_documents_and_pgvector
+Create Date: 2026-12-14 23:06:00
 """
 
 from collections.abc import Sequence
@@ -10,22 +10,25 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0002_rls_policies"
-down_revision: str | Sequence[str] | None = "0001_week1_core_and_pgvector"
+down_revision: str | Sequence[str] | None = "0001_linked_core"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_TENANT_TABLES = (
-    "tender_sources",
+_ORG_TABLES = (
+    "users",
+    "portals",
     "tenders",
-    "ingestion_jobs",
-    "chunks",
+    "crawl_jobs",
+    "documents",
+    "document_versions",
+    "document_chunks",
 )
 
 
 def upgrade() -> None:
     op.execute(
         """
-        CREATE OR REPLACE FUNCTION public.app_current_tenant_id()
+        CREATE OR REPLACE FUNCTION public.app_current_organization_id()
         RETURNS UUID
         LANGUAGE plpgsql
         STABLE
@@ -34,7 +37,7 @@ def upgrade() -> None:
             claim_val TEXT;
             jwt_claims JSONB;
         BEGIN
-            claim_val := nullif(current_setting('request.jwt.claim.tenant_id', true), '');
+            claim_val := nullif(current_setting('request.jwt.claim.organization_id', true), '');
             IF claim_val IS NOT NULL THEN
                 RETURN claim_val::uuid;
             END IF;
@@ -42,11 +45,11 @@ def upgrade() -> None:
             claim_val := nullif(current_setting('request.jwt.claims', true), '');
             IF claim_val IS NOT NULL THEN
                 jwt_claims := claim_val::jsonb;
-                IF nullif(jwt_claims ->> 'tenant_id', '') IS NOT NULL THEN
-                    RETURN (jwt_claims ->> 'tenant_id')::uuid;
+                IF nullif(jwt_claims ->> 'organization_id', '') IS NOT NULL THEN
+                    RETURN (jwt_claims ->> 'organization_id')::uuid;
                 END IF;
-                IF nullif(jwt_claims -> 'app_metadata' ->> 'tenant_id', '') IS NOT NULL THEN
-                    RETURN (jwt_claims -> 'app_metadata' ->> 'tenant_id')::uuid;
+                IF nullif(jwt_claims -> 'app_metadata' ->> 'organization_id', '') IS NOT NULL THEN
+                    RETURN (jwt_claims -> 'app_metadata' ->> 'organization_id')::uuid;
                 END IF;
             END IF;
 
@@ -59,59 +62,59 @@ def upgrade() -> None:
         """
     )
 
-    op.execute("ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY")
-    op.execute("ALTER TABLE public.tenants FORCE ROW LEVEL SECURITY")
-    op.execute("DROP POLICY IF EXISTS tenants_select_own ON public.tenants")
+    op.execute("ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE public.organizations FORCE ROW LEVEL SECURITY")
+    op.execute("DROP POLICY IF EXISTS organizations_select_own ON public.organizations")
     op.execute(
         """
-        CREATE POLICY tenants_select_own ON public.tenants
+        CREATE POLICY organizations_select_own ON public.organizations
             FOR SELECT
-            USING (id = public.app_current_tenant_id())
+            USING (id = public.app_current_organization_id())
         """
     )
 
-    for tbl in _TENANT_TABLES:
+    for tbl in _ORG_TABLES:
         op.execute(f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE public.{tbl} FORCE ROW LEVEL SECURITY")
-        op.execute(f"DROP POLICY IF EXISTS {tbl}_tenant_isolation ON public.{tbl}")
+        op.execute(f"DROP POLICY IF EXISTS {tbl}_org_isolation ON public.{tbl}")
         op.execute(
             f"""
-            CREATE POLICY {tbl}_tenant_isolation ON public.{tbl}
+            CREATE POLICY {tbl}_org_isolation ON public.{tbl}
                 FOR ALL
-                USING (tenant_id = public.app_current_tenant_id())
-                WITH CHECK (tenant_id = public.app_current_tenant_id())
+                USING (organization_id = public.app_current_organization_id())
+                WITH CHECK (organization_id = public.app_current_organization_id())
             """
         )
 
-    op.execute("ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY")
-    op.execute("ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY")
-    op.execute("DROP POLICY IF EXISTS audit_logs_select_own ON public.audit_logs")
+    op.execute("ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE public.activity_logs FORCE ROW LEVEL SECURITY")
+    op.execute("DROP POLICY IF EXISTS activity_logs_select_own ON public.activity_logs")
     op.execute(
         """
-        CREATE POLICY audit_logs_select_own ON public.audit_logs
+        CREATE POLICY activity_logs_select_own ON public.activity_logs
             FOR SELECT
-            USING (tenant_id = public.app_current_tenant_id())
+            USING (organization_id = public.app_current_organization_id())
         """
     )
-    op.execute("DROP POLICY IF EXISTS audit_logs_insert_own ON public.audit_logs")
+    op.execute("DROP POLICY IF EXISTS activity_logs_insert_own ON public.activity_logs")
     op.execute(
         """
-        CREATE POLICY audit_logs_insert_own ON public.audit_logs
+        CREATE POLICY activity_logs_insert_own ON public.activity_logs
             FOR INSERT
-            WITH CHECK (tenant_id = public.app_current_tenant_id())
+            WITH CHECK (organization_id = public.app_current_organization_id())
         """
     )
 
 
 def downgrade() -> None:
-    op.execute("DROP POLICY IF EXISTS audit_logs_insert_own ON public.audit_logs")
-    op.execute("DROP POLICY IF EXISTS audit_logs_select_own ON public.audit_logs")
-    op.execute("ALTER TABLE public.audit_logs DISABLE ROW LEVEL SECURITY")
+    op.execute("DROP POLICY IF EXISTS activity_logs_insert_own ON public.activity_logs")
+    op.execute("DROP POLICY IF EXISTS activity_logs_select_own ON public.activity_logs")
+    op.execute("ALTER TABLE public.activity_logs DISABLE ROW LEVEL SECURITY")
 
-    for tbl in reversed(_TENANT_TABLES):
-        op.execute(f"DROP POLICY IF EXISTS {tbl}_tenant_isolation ON public.{tbl}")
+    for tbl in reversed(_ORG_TABLES):
+        op.execute(f"DROP POLICY IF EXISTS {tbl}_org_isolation ON public.{tbl}")
         op.execute(f"ALTER TABLE public.{tbl} DISABLE ROW LEVEL SECURITY")
 
-    op.execute("DROP POLICY IF EXISTS tenants_select_own ON public.tenants")
-    op.execute("ALTER TABLE public.tenants DISABLE ROW LEVEL SECURITY")
-    op.execute("DROP FUNCTION IF EXISTS public.app_current_tenant_id()")
+    op.execute("DROP POLICY IF EXISTS organizations_select_own ON public.organizations")
+    op.execute("ALTER TABLE public.organizations DISABLE ROW LEVEL SECURITY")
+    op.execute("DROP FUNCTION IF EXISTS public.app_current_organization_id()")

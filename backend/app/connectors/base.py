@@ -91,10 +91,10 @@ class TenderConnector(ABC):
     def discover(
         self,
         *,
-        base_url: str,
+        listing_url: str,
         allowed_domains: Sequence[str],
-        connector_config: dict[str, Any],
-        crawl_policy: dict[str, Any],
+        scraper_config: dict[str, Any],
+        crawl_limits: dict[str, Any],
         http_client: SafeHttpClient,
     ) -> list[DiscoveredListingRef]:
         """Discover tender listing references from a permitted portal."""
@@ -104,9 +104,9 @@ class TenderConnector(ABC):
         self,
         *,
         listing_ref: DiscoveredListingRef,
-        portal_id: str,
+        portal_slug: str,
         allowed_domains: Sequence[str],
-        connector_config: dict[str, Any],
+        scraper_config: dict[str, Any],
         http_client: SafeHttpClient,
     ) -> TenderNormalized:
         """Parse and normalize one discovered tender listing."""

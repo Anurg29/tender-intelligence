@@ -20,10 +20,10 @@ def test_bs4_connector_discovers_and_parses_fixture(sample_portal_html: str) -> 
     connector = ConfigurableBs4Connector()
     try:
         refs = connector.discover(
-            base_url="https://portal.example.org/tenders",
+            listing_url="https://portal.example.org/tenders",
             allowed_domains=["portal.example.org"],
-            connector_config={"listing_mode": "inline_rows"},
-            crawl_policy={"max_pages": 2, "max_items": 20},
+            scraper_config={"listing_mode": "inline_rows"},
+            crawl_limits={"max_pages": 2, "max_items": 20},
             http_client=client,
         )
         assert len(refs) == 2
@@ -31,27 +31,27 @@ def test_bs4_connector_discovers_and_parses_fixture(sample_portal_html: str) -> 
         parsed = [
             connector.parse_listing(
                 listing_ref=ref,
-                portal_id="example_portal",
+                portal_slug="example_portal",
                 allowed_domains=["portal.example.org"],
-                connector_config={"listing_mode": "inline_rows"},
+                scraper_config={"listing_mode": "inline_rows"},
                 http_client=client,
             )
             for ref in refs
         ]
 
         first, second = parsed
-        assert first.tender_reference == "TND-2026-001"
+        assert first.reference_number == "TND-2026-001"
         assert first.title == "Supply of Cloud OCR & Document Archival Platform"
-        assert first.authority == "Ministry of Electronics"
-        assert str(first.notice_url) == "https://portal.example.org/notices/tnd-2026-001"
+        assert first.issuing_authority == "Ministry of Electronics"
+        assert str(first.tender_url) == "https://portal.example.org/notices/tnd-2026-001"
         assert [str(u) for u in first.document_links] == [
             "https://portal.example.org/docs/rfp-2026-001.pdf"
         ]
-        assert first.publish_date is not None and first.deadline is not None
+        assert first.published_at is not None and first.deadline_at is not None
 
-        assert second.tender_reference == "TND-2026-002"
+        assert second.reference_number == "TND-2026-002"
         assert second.status == "amended"
-        assert second.publish_date is not None
-        assert second.publish_date.day == 5 and second.publish_date.month == 12
+        assert second.published_at is not None
+        assert second.published_at.day == 5 and second.published_at.month == 12
     finally:
         client.close()

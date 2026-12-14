@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
-from app.db.base import set_tenant_context
+from app.db.base import set_organization_context
+from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
 from app.repositories.ingestion_repo import (
     IngestionRepositoryProtocol,
     SqlAlchemyIngestionRepository,
@@ -30,10 +31,8 @@ def get_db_engine(request: Request) -> Engine | None:
     return getattr(request.app.state, "db_engine", None)
 
 
-def get_db_session(
-    request: Request,
-    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
-) -> Iterator[Session | None]:
+def get_public_db_session(request: Request) -> Iterator[Session | None]:
+    """Transactional session without pre-bound organization context (for login/register)."""
     session_factory: sessionmaker[Session] | None = getattr(
         request.app.state, "session_factory", None
     )
@@ -43,8 +42,49 @@ def get_db_session(
 
     with session_factory() as session:
         with session.begin():
-            set_tenant_context(session, auth.tenant_id)
             yield session
+
+
+def get_db_session(
+    request: Request,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+) -> Iterator[Session | None]:
+    """Transactional session bound to the authenticated organization_id for RLS."""
+    session_factory: sessionmaker[Session] | None = getattr(
+        request.app.state, "session_factory", None
+    )
+    if session_factory is None:
+        yield None
+        return
+
+    with session_factory() as session:
+        with session.begin():
+            set_organization_context(session, auth.organization_id)
+            yield session
+
+
+def get_auth_repo(
+    request: Request,
+    session: Session | None = Depends(get_public_db_session),  # noqa: B008
+) -> AuthRepositoryProtocol:
+    override = getattr(request.app.state, "auth_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyAuthRepository(session)
+
+
+def get_scoped_auth_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> AuthRepositoryProtocol:
+    override = getattr(request.app.state, "auth_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyAuthRepository(session)
 
 
 def get_tender_repo(
@@ -87,7 +127,7 @@ def get_http_client(request: Request) -> SafeHttpClient:
     client = getattr(request.app.state, "http_client", None)
     if client is not None:
         return client  # type: ignore[no-any-return]
-    settings: Settings = get_settings()
+    settings: Settings = get_app_settings(request)
     created = SafeHttpClient(
         timeout_seconds=settings.crawl_timeout_seconds,
         max_bytes=settings.crawl_max_response_bytes,
