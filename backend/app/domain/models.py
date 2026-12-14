@@ -5,6 +5,19 @@ from uuid import UUID
 
 
 @dataclass(slots=True)
+class OrganizationRecord:
+    id: UUID
+    name: str
+    business_categories: list[str]
+    preferred_states: list[str]
+    annual_turnover_inr: int | None
+    is_msme_registered: bool
+    max_emd_inr: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
 class PortalRecord:
     id: UUID
     organization_id: UUID
@@ -27,6 +40,12 @@ class TenderRecord:
     portal_id: UUID | None
     created_by_user_id: UUID | None
     portal_slug: str
+    category: str
+    location_state: str | None
+    location_city: str | None
+    estimated_value_inr: int | None
+    emd_amount_inr: int | None
+    is_msme_exempt: bool
     title: str
     issuing_authority: str | None
     reference_number: str
@@ -91,5 +110,18 @@ class WebsiteLinkRecord:
     last_content_hash: str | None
     last_status: str
     last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class CategoryMasterRecord:
+    id: UUID
+    slug: str
+    display_name: str
+    description: str | None
+    keywords: list[str]
+    is_active: bool
+    sort_order: int
     created_at: datetime
     updated_at: datetime

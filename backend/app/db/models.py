@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Computed,
@@ -27,8 +28,22 @@ class Organization(Base):
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    business_categories: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
+    )
+    preferred_states: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
+    )
+    annual_turnover_inr: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    is_msme_registered: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    max_emd_inr: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
     users: Mapped[list["User"]] = relationship(
@@ -117,6 +132,8 @@ class Tender(Base):
         UniqueConstraint("organization_id", "tender_url", name="uq_tenders_org_tender_url"),
         Index("idx_tenders_organization_id", "organization_id"),
         Index("idx_tenders_portal_slug", "organization_id", "portal_slug"),
+        Index("idx_tenders_category", "organization_id", "category"),
+        Index("idx_tenders_msme_emd", "organization_id", "is_msme_exempt", "emd_amount_inr"),
         Index("idx_tenders_status_deadline", "organization_id", "status", "deadline_at"),
         Index("idx_tenders_keyset", "organization_id", "last_crawled_at", "id"),
     )
@@ -132,6 +149,16 @@ class Tender(Base):
         PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     portal_slug: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(
+        Text, nullable=False, default="general", server_default="general"
+    )
+    location_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_city: Mapped[str | None] = mapped_column(Text, nullable=True)
+    estimated_value_inr: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    emd_amount_inr: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    is_msme_exempt: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     issuing_authority: Mapped[str | None] = mapped_column(Text, nullable=True)
     reference_number: Mapped[str] = mapped_column(Text, nullable=False)
@@ -392,4 +419,34 @@ class ActivityLog(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CategoryMaster(Base):
+    """Master catalog of tender categories and classification keywords."""
+
+    __tablename__ = "category_master"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_category_master_slug"),
+        Index("idx_category_master_active_sort", "is_active", "sort_order", "slug"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    slug: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    keywords: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default="100"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

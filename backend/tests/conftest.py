@@ -9,8 +9,11 @@ from fastapi.testclient import TestClient
 
 from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
+from app.domain.categorizer import DEFAULT_CATEGORY_SEEDS
 from app.domain.models import (
+    CategoryMasterRecord,
     CrawlJobRecord,
+    OrganizationRecord,
     PortalRecord,
     TenderRecord,
     UserRecord,
@@ -19,7 +22,8 @@ from app.domain.models import (
 from app.domain.rules import can_transition_job, decode_tender_cursor, encode_tender_cursor
 from app.main import create_app
 from app.repositories.auth_repo import EmailAlreadyExistsError
-from app.schemas.tender import PortalSummaryOut, TenderSummaryOut
+from app.repositories.category_repo import normalize_keywords
+from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -29,7 +33,23 @@ class InMemoryAuthRepository:
 
     def __init__(self) -> None:
         self.users: dict[UUID, UserRecord] = {}
-        self.organizations: dict[UUID, str] = {}
+        self.organizations: dict[UUID, OrganizationRecord] = {}
+
+    def ensure_org(self, org_id: UUID, name: str = "Test Organization") -> OrganizationRecord:
+        if org_id not in self.organizations:
+            now = datetime.now(UTC)
+            self.organizations[org_id] = OrganizationRecord(
+                id=org_id,
+                name=name,
+                business_categories=[],
+                preferred_states=[],
+                annual_turnover_inr=None,
+                is_msme_registered=False,
+                max_emd_inr=None,
+                created_at=now,
+                updated_at=now,
+            )
+        return self.organizations[org_id]
 
     def register_user_with_organization(
         self,
@@ -43,7 +63,7 @@ class InMemoryAuthRepository:
             if existing.email == email:
                 raise EmailAlreadyExistsError("An account with this email already exists.")
         org_id = uuid4()
-        self.organizations[org_id] = (organization_name or f"{full_name}'s Organization").strip()
+        self.ensure_org(org_id, (organization_name or f"{full_name}'s Organization").strip())
         now = datetime.now(UTC)
         user = UserRecord(
             id=uuid4(),
@@ -153,6 +173,12 @@ class InMemoryTenderRepository:
         deadline_at: datetime | None,
         status: str,
         extra_data: dict[str, Any],
+        category: str = "general",
+        location_state: str | None = None,
+        location_city: str | None = None,
+        estimated_value_inr: int | None = None,
+        emd_amount_inr: int | None = None,
+        is_msme_exempt: bool = False,
     ) -> tuple[TenderRecord, bool]:
         now = datetime.now(UTC)
         for existing in self.tenders.values():
@@ -165,6 +191,14 @@ class InMemoryTenderRepository:
             same_url = existing.tender_url == tender_url
             if same_ref or same_url:
                 existing.portal_id = portal_id or existing.portal_id
+                existing.category = category if category != "general" else existing.category
+                existing.location_state = location_state or existing.location_state
+                existing.location_city = location_city or existing.location_city
+                if estimated_value_inr is not None:
+                    existing.estimated_value_inr = estimated_value_inr
+                if emd_amount_inr is not None:
+                    existing.emd_amount_inr = emd_amount_inr
+                existing.is_msme_exempt = bool(existing.is_msme_exempt or is_msme_exempt)
                 existing.title = title
                 existing.issuing_authority = issuing_authority or existing.issuing_authority
                 existing.reference_number = reference_number
@@ -183,6 +217,12 @@ class InMemoryTenderRepository:
             portal_id=portal_id,
             created_by_user_id=created_by_user_id,
             portal_slug=portal_slug,
+            category=category,
+            location_state=location_state,
+            location_city=location_city,
+            estimated_value_inr=estimated_value_inr,
+            emd_amount_inr=emd_amount_inr,
+            is_msme_exempt=is_msme_exempt,
             title=title,
             issuing_authority=issuing_authority,
             reference_number=reference_number,
@@ -214,6 +254,11 @@ class InMemoryTenderRepository:
         *,
         status: str | None = None,
         portal_slug: str | None = None,
+        category: str | None = None,
+        location_state: str | None = None,
+        msme_exempt: bool | None = None,
+        max_emd_inr: int | None = None,
+        max_value_inr: int | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
@@ -223,6 +268,15 @@ class InMemoryTenderRepository:
             if t.organization_id == organization_id
             and (status is None or t.status == status)
             and (portal_slug is None or t.portal_slug == portal_slug)
+            and (category is None or t.category == category)
+            and (location_state is None or t.location_state == location_state)
+            and (msme_exempt is None or t.is_msme_exempt is msme_exempt)
+            and (max_emd_inr is None or t.emd_amount_inr is None or t.emd_amount_inr <= max_emd_inr)
+            and (
+                max_value_inr is None
+                or t.estimated_value_inr is None
+                or t.estimated_value_inr <= max_value_inr
+            )
         ]
         rows.sort(key=lambda r: (r.last_crawled_at, r.id), reverse=True)
         if cursor:
@@ -333,16 +387,55 @@ class InMemoryIngestionRepository:
         )
 
 
+class InMemoryOrgRepository:
+    """In-memory test double for organization MSME profile updates."""
+
+    def __init__(self, auth_repo: InMemoryAuthRepository) -> None:
+        self._auth_repo = auth_repo
+
+    def get_organization(self, organization_id: UUID) -> OrganizationRecord | None:
+        return self._auth_repo.organizations.get(organization_id)
+
+    def update_profile(
+        self,
+        organization_id: UUID,
+        *,
+        name: str | None = None,
+        business_categories: list[str] | None = None,
+        preferred_states: list[str] | None = None,
+        annual_turnover_inr: int | None = None,
+        is_msme_registered: bool | None = None,
+        max_emd_inr: int | None = None,
+    ) -> OrganizationRecord:
+        org = self._auth_repo.ensure_org(organization_id)
+        if name is not None:
+            org.name = name.strip()
+        if business_categories is not None:
+            org.business_categories = [c.strip().lower() for c in business_categories if c.strip()]
+        if preferred_states is not None:
+            org.preferred_states = [s.strip() for s in preferred_states if s.strip()]
+        if annual_turnover_inr is not None:
+            org.annual_turnover_inr = annual_turnover_inr
+        if is_msme_registered is not None:
+            org.is_msme_registered = is_msme_registered
+        if max_emd_inr is not None:
+            org.max_emd_inr = max_emd_inr
+        org.updated_at = datetime.now(UTC)
+        return org
+
+
 class InMemoryReportingRepository:
-    """In-memory reporting & activity-driven suggestion test double."""
+    """In-memory reporting & MSME + activity-driven suggestion test double."""
 
     def __init__(
         self,
         tender_repo: InMemoryTenderRepository,
         ingestion_repo: InMemoryIngestionRepository,
+        auth_repo: InMemoryAuthRepository | None = None,
     ) -> None:
         self._tender_repo = tender_repo
         self._ingestion_repo = ingestion_repo
+        self._auth_repo = auth_repo
 
     def get_tender_summary(self, organization_id: UUID) -> TenderSummaryOut:
         rows = [
@@ -351,8 +444,10 @@ class InMemoryReportingRepository:
         now = datetime.now(UTC)
         horizon = now + timedelta(days=7)
         by_portal_map: dict[str, list[TenderRecord]] = {}
+        by_cat_map: dict[str, list[TenderRecord]] = {}
         for row in rows:
             by_portal_map.setdefault(row.portal_slug, []).append(row)
+            by_cat_map.setdefault(row.category, []).append(row)
 
         by_portal = [
             PortalSummaryOut(
@@ -361,6 +456,15 @@ class InMemoryReportingRepository:
                 open_count=sum(1 for i in items if i.status == "open"),
             )
             for slug, items in sorted(by_portal_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        ]
+        by_category = [
+            CategorySummaryOut(
+                category=cat,
+                total=len(items),
+                open_count=sum(1 for i in items if i.status == "open"),
+                msme_exempt_count=sum(1 for i in items if i.is_msme_exempt),
+            )
+            for cat, items in sorted(by_cat_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ]
         return TenderSummaryOut(
             total_tenders=len(rows),
@@ -375,8 +479,10 @@ class InMemoryReportingRepository:
                 and r.deadline_at is not None
                 and now <= r.deadline_at <= horizon
             ),
+            msme_exempt_count=sum(1 for r in rows if r.is_msme_exempt),
             latest_crawled_at=max((r.last_crawled_at for r in rows), default=None),
             by_portal=by_portal,
+            by_category=by_category,
         )
 
     def get_suggested_tenders(
@@ -386,8 +492,12 @@ class InMemoryReportingRepository:
         user_id: UUID | None,
         limit: int = 10,
     ) -> list[tuple[TenderRecord, int, str]]:
+        org_profile = (
+            self._auth_repo.organizations.get(organization_id) if self._auth_repo else None
+        )
         auth_scores: dict[str, int] = {}
         portal_scores: dict[str, int] = {}
+        cat_scores: dict[str, int] = {}
         excluded: set[UUID] = set()
 
         for act in self._ingestion_repo.activity_logs:
@@ -409,6 +519,7 @@ class InMemoryReportingRepository:
                     portal_scores[tender.portal_slug] = (
                         portal_scores.get(tender.portal_slug, 0) + w
                     )
+                    cat_scores[tender.category] = cat_scores.get(tender.category, 0) + w
 
         scored: list[tuple[TenderRecord, int, str]] = []
         for t in self._tender_repo.tenders.values():
@@ -416,16 +527,43 @@ class InMemoryReportingRepository:
                 continue
             a_sc = auth_scores.get(t.issuing_authority or "", 0)
             p_sc = portal_scores.get(t.portal_slug, 0)
-            total_score = a_sc * 2 + p_sc
-            reason = (
-                f"Matches authority: {t.issuing_authority}"
-                if a_sc > 0
-                else (
-                    f"Matches active portal: {t.portal_slug}"
-                    if p_sc > 0
-                    else "Recent open tender"
-                )
+            c_sc = cat_scores.get(t.category, 0)
+            profile_cat = bool(org_profile and t.category in org_profile.business_categories)
+            profile_state = bool(
+                org_profile
+                and t.location_state
+                and t.location_state in org_profile.preferred_states
             )
+            profile_msme = bool(org_profile and org_profile.is_msme_registered and t.is_msme_exempt)
+            profile_emd = bool(
+                org_profile
+                and org_profile.max_emd_inr is not None
+                and t.emd_amount_inr is not None
+                and t.emd_amount_inr <= org_profile.max_emd_inr
+            )
+            total_score = (
+                a_sc * 2
+                + p_sc
+                + c_sc * 2
+                + (5 if profile_cat else 0)
+                + (3 if profile_state else 0)
+                + (4 if profile_msme else 0)
+                + (2 if profile_emd else 0)
+            )
+            if profile_cat and profile_msme:
+                reason = f"Matches your category ({t.category}) + MSME EMD Exempt"
+            elif profile_cat:
+                reason = f"Matches your category: {t.category}"
+            elif profile_msme:
+                reason = "MSME EMD Exempt opportunity"
+            elif a_sc > 0:
+                reason = f"Matches authority: {t.issuing_authority}"
+            elif c_sc > 0:
+                reason = f"Matches viewed category: {t.category}"
+            elif p_sc > 0:
+                reason = f"Matches active portal: {t.portal_slug}"
+            else:
+                reason = "Recent open tender"
             scored.append((t, total_score, reason))
 
         scored.sort(key=lambda item: (item[1], item[0].last_crawled_at), reverse=True)
@@ -571,6 +709,77 @@ class InMemoryWebsiteRepository:
         return ver_id, len(chunks)
 
 
+class InMemoryCategoryRepository:
+    """In-memory test double for the DB category_master table."""
+
+    def __init__(self) -> None:
+        now = datetime.now(UTC)
+        self.categories: dict[str, CategoryMasterRecord] = {
+            seed.slug: CategoryMasterRecord(
+                id=uuid4(),
+                slug=seed.slug,
+                display_name=seed.display_name,
+                description=seed.description,
+                keywords=list(seed.keywords),
+                is_active=True,
+                sort_order=seed.sort_order,
+                created_at=now,
+                updated_at=now,
+            )
+            for seed in DEFAULT_CATEGORY_SEEDS
+        }
+
+    def list_categories(self, *, active_only: bool = True) -> list[CategoryMasterRecord]:
+        items = list(self.categories.values())
+        if active_only:
+            items = [c for c in items if c.is_active]
+        items.sort(key=lambda c: (c.sort_order, c.slug))
+        return items
+
+    def get_keyword_map(self) -> dict[str, tuple[str, ...]]:
+        return {
+            c.slug: tuple(c.keywords)
+            for c in self.list_categories(active_only=True)
+            if c.keywords
+        }
+
+    def upsert_category(
+        self,
+        *,
+        slug: str,
+        display_name: str,
+        description: str | None = None,
+        keywords: list[str] | None = None,
+        is_active: bool = True,
+        sort_order: int = 100,
+    ) -> tuple[CategoryMasterRecord, bool]:
+        key = slug.strip().lower()
+        cleaned = normalize_keywords(keywords)
+        now = datetime.now(UTC)
+        existing = self.categories.get(key)
+        if existing is not None:
+            existing.display_name = display_name.strip()
+            existing.description = description.strip() if description else None
+            existing.keywords = cleaned
+            existing.is_active = is_active
+            existing.sort_order = sort_order
+            existing.updated_at = now
+            return existing, False
+        rec = CategoryMasterRecord(
+            id=uuid4(),
+            slug=key,
+            display_name=display_name.strip(),
+            description=description.strip() if description else None,
+            keywords=cleaned,
+            is_active=is_active,
+            sort_order=sort_order,
+            created_at=now,
+            updated_at=now,
+        )
+        self.categories[key] = rec
+        return rec, True
+
+
 def public_dns_resolver(host: str, _port: int | None) -> list[str]:
     if host in {"127.0.0.1", "localhost"}:
         return ["127.0.0.1"]
@@ -593,13 +802,16 @@ def test_client() -> Iterator[TestClient]:
         allow_dev_auth_bypass=True,
     )
     app = create_app(settings)
+    auth_repo = InMemoryAuthRepository()
     tender_repo = InMemoryTenderRepository()
     ingestion_repo = InMemoryIngestionRepository()
-    app.state.auth_repo = InMemoryAuthRepository()
+    app.state.auth_repo = auth_repo
+    app.state.org_repo = InMemoryOrgRepository(auth_repo)
     app.state.tender_repo = tender_repo
     app.state.ingestion_repo = ingestion_repo
-    app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo)
+    app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo, auth_repo)
     app.state.website_repo = InMemoryWebsiteRepository()
+    app.state.category_repo = InMemoryCategoryRepository()
     app.state.embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:

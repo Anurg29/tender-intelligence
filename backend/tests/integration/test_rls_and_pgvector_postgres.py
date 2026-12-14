@@ -8,7 +8,9 @@ from app.core.auth import hash_password
 from app.db.base import create_db_engine, create_session_factory, set_organization_context
 from app.db.models import DocumentChunk, Organization
 from app.repositories.auth_repo import SqlAlchemyAuthRepository
+from app.repositories.category_repo import SqlAlchemyCategoryRepository
 from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
+from app.repositories.org_repo import SqlAlchemyOrgRepository
 from app.repositories.reporting_repo import SqlAlchemyReportingRepository
 from app.repositories.tender_repo import SqlAlchemyTenderRepository
 from app.repositories.vector_repo import SqlAlchemyVectorRepository
@@ -48,6 +50,13 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
 
             with session.begin():
                 set_organization_context(session, org_a_id)
+                SqlAlchemyOrgRepository(session).update_profile(
+                    org_a_id,
+                    business_categories=["electrical-solar"],
+                    preferred_states=["Maharashtra"],
+                    is_msme_registered=True,
+                    max_emd_inr=100_000,
+                )
                 tender_repo = SqlAlchemyTenderRepository(session)
                 ing_repo = SqlAlchemyIngestionRepository(session)
                 t1, _ = tender_repo.upsert_tender(
@@ -55,6 +64,10 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                     portal_id=None,
                     created_by_user_id=user_a.id,
                     portal_slug="rls_portal",
+                    category="electrical-solar",
+                    location_state="Maharashtra",
+                    emd_amount_inr=25_000,
+                    is_msme_exempt=True,
                     title="Solar Microgrid Tender",
                     issuing_authority="Energy Dept",
                     reference_number="RLS-1",
@@ -69,6 +82,10 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                     portal_id=None,
                     created_by_user_id=user_a.id,
                     portal_slug="rls_portal",
+                    category="electrical-solar",
+                    location_state="Maharashtra",
+                    emd_amount_inr=50_000,
+                    is_msme_exempt=True,
                     title="Solar Battery Storage Tender",
                     issuing_authority="Energy Dept",
                     reference_number="RLS-2",
@@ -177,6 +194,12 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                 ).fetchall()
                 assert b_tenders == []
                 assert b_users == []
+
+                # Verify category_master is populated and readable across RLS sessions
+                cat_repo = SqlAlchemyCategoryRepository(session)
+                db_cats = cat_repo.list_categories()
+                assert any(c.slug == "electrical-solar" for c in db_cats)
+                assert "solar" in cat_repo.get_keyword_map().get("electrical-solar", ())
     finally:
         with SessionLocal() as cleanup:
             with cleanup.begin():

@@ -8,6 +8,7 @@ from app.api.v1.deps import (
     get_embed_fn,
     get_http_client,
     get_ingestion_repo,
+    get_optional_category_repo,
     get_tender_repo,
     get_website_repo,
 )
@@ -17,6 +18,7 @@ from app.core.config import Settings
 from app.core.security import _host_matches_allowlist
 from app.domain.models import WebsiteLinkRecord
 from app.domain.rules import canonicalize_url
+from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 from app.repositories.website_repo import WebsiteRepositoryProtocol
@@ -103,9 +105,13 @@ def sync_due_websites(
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
     embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
 ) -> list[WebsiteSyncResultOut]:
     """Fetch all due website URLs for the organization and update changed indexes."""
     due = website_repo.list_due_website_links(organization_id=auth.organization_id)
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
     results: list[WebsiteSyncResultOut] = []
     for link in due:
         results.append(
@@ -119,6 +125,7 @@ def sync_due_websites(
                 http_client=http_client,
                 embed_fn=embed_fn,
                 embedding_model_name=settings.embedding_model,
+                category_keywords=keyword_map,
             )
         )
     return results
@@ -134,8 +141,12 @@ def sync_website_now(
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
     embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
 ) -> WebsiteSyncResultOut:
     """Immediately fetch a DB-stored website URL and swap the active index if changed."""
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
     try:
         return sync_single_website(
             organization_id=auth.organization_id,
@@ -147,6 +158,7 @@ def sync_website_now(
             http_client=http_client,
             embed_fn=embed_fn,
             embedding_model_name=settings.embedding_model,
+            category_keywords=keyword_map,
         )
     except LookupError as exc:
         raise HTTPException(

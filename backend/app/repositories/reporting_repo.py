@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.domain.models import TenderRecord
-from app.schemas.tender import PortalSummaryOut, TenderSummaryOut
+from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
 
 
 class ReportingRepositoryProtocol(Protocol):
@@ -22,7 +22,7 @@ class ReportingRepositoryProtocol(Protocol):
 
 
 class SqlAlchemyReportingRepository:
-    """Optimized SQL reporting and activity-driven tender recommendation queries."""
+    """Optimized SQL reporting and MSME + activity-driven tender recommendations."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -34,7 +34,7 @@ class SqlAlchemyReportingRepository:
         totals_sql = text(
             """
             WITH scoped AS (
-                SELECT status, deadline_at, last_crawled_at
+                SELECT status, deadline_at, last_crawled_at, is_msme_exempt
                 FROM public.tenders
                 WHERE organization_id = :organization_id
             )
@@ -44,6 +44,7 @@ class SqlAlchemyReportingRepository:
                 COUNT(*) FILTER (WHERE status = 'closed')::int AS closed_count,
                 COUNT(*) FILTER (WHERE status = 'amended')::int AS amended_count,
                 COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_count,
+                COUNT(*) FILTER (WHERE is_msme_exempt = true)::int AS msme_exempt_count,
                 COUNT(*) FILTER (
                     WHERE status = 'open'
                       AND deadline_at IS NOT NULL
@@ -85,6 +86,25 @@ class SqlAlchemyReportingRepository:
             .all()
         )
 
+        category_sql = text(
+            """
+            SELECT
+                category,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'open')::int AS open_count,
+                COUNT(*) FILTER (WHERE is_msme_exempt = true)::int AS msme_exempt_count
+            FROM public.tenders
+            WHERE organization_id = :organization_id
+            GROUP BY category
+            ORDER BY total DESC, category ASC
+            """
+        )
+        category_rows = (
+            self._session.execute(category_sql, {"organization_id": organization_id})
+            .mappings()
+            .all()
+        )
+
         if not totals_row:
             return TenderSummaryOut(
                 total_tenders=0,
@@ -93,6 +113,7 @@ class SqlAlchemyReportingRepository:
                 amended_count=0,
                 cancelled_count=0,
                 closing_within_7_days=0,
+                msme_exempt_count=0,
             )
 
         return TenderSummaryOut(
@@ -102,6 +123,7 @@ class SqlAlchemyReportingRepository:
             amended_count=int(totals_row["amended_count"]),
             cancelled_count=int(totals_row["cancelled_count"]),
             closing_within_7_days=int(totals_row["closing_within_7_days"]),
+            msme_exempt_count=int(totals_row["msme_exempt_count"]),
             latest_crawled_at=totals_row["latest_crawled_at"],
             by_portal=[
                 PortalSummaryOut(
@@ -110,6 +132,15 @@ class SqlAlchemyReportingRepository:
                     open_count=int(row["open_count"]),
                 )
                 for row in portal_rows
+            ],
+            by_category=[
+                CategorySummaryOut(
+                    category=str(row["category"]),
+                    total=int(row["total"]),
+                    open_count=int(row["open_count"]),
+                    msme_exempt_count=int(row["msme_exempt_count"]),
+                )
+                for row in category_rows
             ],
         )
 
@@ -120,13 +151,23 @@ class SqlAlchemyReportingRepository:
         user_id: UUID | None,
         limit: int = 10,
     ) -> list[tuple[TenderRecord, int, str]]:
-        """Suggest open tenders weighted by the user's viewed/saved authorities and portals."""
+        """Rank open tenders combining MSME business profile and user activity signals."""
         sql = text(
             """
-            WITH user_signals AS (
+            WITH org_profile AS (
+                SELECT
+                    business_categories,
+                    preferred_states,
+                    is_msme_registered,
+                    max_emd_inr
+                FROM public.organizations
+                WHERE id = :organization_id
+            ),
+            user_signals AS (
                 SELECT
                     t.issuing_authority,
                     t.portal_slug,
+                    t.category,
                     CASE
                         WHEN a.action = 'tender.saved' THEN 3
                         WHEN a.action = 'tender.viewed' THEN 1
@@ -149,6 +190,11 @@ class SqlAlchemyReportingRepository:
                 FROM user_signals
                 GROUP BY portal_slug
             ),
+            cat_scores AS (
+                SELECT category, SUM(weight)::int AS score
+                FROM user_signals
+                GROUP BY category
+            ),
             excluded AS (
                 SELECT DISTINCT tender_id
                 FROM public.activity_logs
@@ -159,15 +205,45 @@ class SqlAlchemyReportingRepository:
             )
             SELECT
                 t.*,
-                (COALESCE(a_sc.score, 0) * 2 + COALESCE(p_sc.score, 0))::int AS match_score,
+                (
+                    COALESCE(a_sc.score, 0) * 2
+                    + COALESCE(p_sc.score, 0)
+                    + COALESCE(c_sc.score, 0) * 2
+                    + CASE
+                        WHEN t.category = ANY(COALESCE(op.business_categories, '{}'))
+                        THEN 5 ELSE 0
+                    END
+                    + CASE
+                        WHEN t.location_state = ANY(COALESCE(op.preferred_states, '{}'))
+                        THEN 3 ELSE 0
+                    END
+                    + CASE WHEN op.is_msme_registered AND t.is_msme_exempt THEN 4 ELSE 0 END
+                    + CASE
+                        WHEN op.max_emd_inr IS NOT NULL
+                            AND t.emd_amount_inr IS NOT NULL
+                            AND t.emd_amount_inr <= op.max_emd_inr
+                        THEN 2 ELSE 0
+                    END
+                )::int AS match_score,
                 CASE
+                    WHEN t.category = ANY(COALESCE(op.business_categories, '{}'))
+                        AND op.is_msme_registered
+                        AND t.is_msme_exempt
+                        THEN 'Matches your category (' || t.category || ') + MSME EMD Exempt'
+                    WHEN t.category = ANY(COALESCE(op.business_categories, '{}'))
+                        THEN 'Matches your category: ' || t.category
+                    WHEN op.is_msme_registered AND t.is_msme_exempt
+                        THEN 'MSME EMD Exempt opportunity'
                     WHEN a_sc.score IS NOT NULL THEN 'Matches authority: ' || t.issuing_authority
+                    WHEN c_sc.score IS NOT NULL THEN 'Matches viewed category: ' || t.category
                     WHEN p_sc.score IS NOT NULL THEN 'Matches active portal: ' || t.portal_slug
                     ELSE 'Recent open tender'
                 END AS reason
             FROM public.tenders t
+            LEFT JOIN org_profile op ON true
             LEFT JOIN authority_scores a_sc ON a_sc.issuing_authority = t.issuing_authority
             LEFT JOIN portal_scores p_sc ON p_sc.portal_slug = t.portal_slug
+            LEFT JOIN cat_scores c_sc ON c_sc.category = t.category
             LEFT JOIN excluded ex ON ex.tender_id = t.id
             WHERE t.organization_id = :organization_id
               AND t.status = 'open'
@@ -192,6 +268,12 @@ class SqlAlchemyReportingRepository:
                 portal_id=r["portal_id"],
                 created_by_user_id=r["created_by_user_id"],
                 portal_slug=str(r["portal_slug"]),
+                category=str(r["category"]),
+                location_state=r["location_state"],
+                location_city=r["location_city"],
+                estimated_value_inr=r["estimated_value_inr"],
+                emd_amount_inr=r["emd_amount_inr"],
+                is_msme_exempt=bool(r["is_msme_exempt"]),
                 title=str(r["title"]),
                 issuing_authority=r["issuing_authority"],
                 reference_number=str(r["reference_number"]),

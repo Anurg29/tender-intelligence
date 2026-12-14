@@ -9,10 +9,12 @@ from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
 from app.db.base import set_organization_context
 from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
+from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
 from app.repositories.ingestion_repo import (
     IngestionRepositoryProtocol,
     SqlAlchemyIngestionRepository,
 )
+from app.repositories.org_repo import OrganizationRepositoryProtocol, SqlAlchemyOrgRepository
 from app.repositories.reporting_repo import (
     ReportingRepositoryProtocol,
     SqlAlchemyReportingRepository,
@@ -135,6 +137,54 @@ def get_website_repo(
     if session is None:
         raise RuntimeError("Database session is not initialized.")
     return SqlAlchemyWebsiteRepository(session)
+
+
+def get_org_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> OrganizationRepositoryProtocol:
+    override = getattr(request.app.state, "org_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyOrgRepository(session)
+
+
+def get_category_repo(
+    request: Request,
+    session: Session | None = Depends(get_public_db_session),  # noqa: B008
+) -> CategoryRepositoryProtocol:
+    override = getattr(request.app.state, "category_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyCategoryRepository(session)
+
+
+def get_scoped_category_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> CategoryRepositoryProtocol:
+    override = getattr(request.app.state, "category_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyCategoryRepository(session)
+
+
+def get_optional_category_repo(
+    request: Request,
+    session: Session | None = Depends(get_public_db_session),  # noqa: B008
+) -> CategoryRepositoryProtocol | None:
+    override = getattr(request.app.state, "category_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        return None
+    return SqlAlchemyCategoryRepository(session)
 
 
 def get_embed_fn(request: Request) -> EmbedFn | None:

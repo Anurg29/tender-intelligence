@@ -43,6 +43,12 @@ class TenderRepositoryProtocol(Protocol):
         deadline_at: datetime | None,
         status: str,
         extra_data: dict[str, Any],
+        category: str = "general",
+        location_state: str | None = None,
+        location_city: str | None = None,
+        estimated_value_inr: int | None = None,
+        emd_amount_inr: int | None = None,
+        is_msme_exempt: bool = False,
     ) -> tuple[TenderRecord, bool]: ...
 
     def get_tender_with_portal(
@@ -55,6 +61,11 @@ class TenderRepositoryProtocol(Protocol):
         *,
         status: str | None = None,
         portal_slug: str | None = None,
+        category: str | None = None,
+        location_state: str | None = None,
+        msme_exempt: bool | None = None,
+        max_emd_inr: int | None = None,
+        max_value_inr: int | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]: ...
@@ -84,6 +95,12 @@ def _orm_to_tender(row: Tender) -> TenderRecord:
         portal_id=row.portal_id,
         created_by_user_id=row.created_by_user_id,
         portal_slug=row.portal_slug,
+        category=row.category,
+        location_state=row.location_state,
+        location_city=row.location_city,
+        estimated_value_inr=row.estimated_value_inr,
+        emd_amount_inr=row.emd_amount_inr,
+        is_msme_exempt=bool(row.is_msme_exempt),
         title=row.title,
         issuing_authority=row.issuing_authority,
         reference_number=row.reference_number,
@@ -183,6 +200,12 @@ class SqlAlchemyTenderRepository:
         deadline_at: datetime | None,
         status: str,
         extra_data: dict[str, Any],
+        category: str = "general",
+        location_state: str | None = None,
+        location_city: str | None = None,
+        estimated_value_inr: int | None = None,
+        emd_amount_inr: int | None = None,
+        is_msme_exempt: bool = False,
     ) -> tuple[TenderRecord, bool]:
         existing = self._session.scalars(
             select(Tender)
@@ -200,6 +223,14 @@ class SqlAlchemyTenderRepository:
         now = datetime.now(UTC)
         if existing:
             existing.portal_id = portal_id or existing.portal_id
+            existing.category = category if category != "general" else existing.category
+            existing.location_state = location_state or existing.location_state
+            existing.location_city = location_city or existing.location_city
+            if estimated_value_inr is not None:
+                existing.estimated_value_inr = estimated_value_inr
+            if emd_amount_inr is not None:
+                existing.emd_amount_inr = emd_amount_inr
+            existing.is_msme_exempt = bool(existing.is_msme_exempt or is_msme_exempt)
             existing.title = title
             existing.issuing_authority = issuing_authority or existing.issuing_authority
             existing.reference_number = reference_number
@@ -219,6 +250,12 @@ class SqlAlchemyTenderRepository:
             portal_id=portal_id,
             created_by_user_id=created_by_user_id,
             portal_slug=portal_slug,
+            category=category,
+            location_state=location_state,
+            location_city=location_city,
+            estimated_value_inr=estimated_value_inr,
+            emd_amount_inr=emd_amount_inr,
+            is_msme_exempt=is_msme_exempt,
             title=title,
             issuing_authority=issuing_authority,
             reference_number=reference_number,
@@ -256,15 +293,37 @@ class SqlAlchemyTenderRepository:
         *,
         status: str | None = None,
         portal_slug: str | None = None,
+        category: str | None = None,
+        location_state: str | None = None,
+        msme_exempt: bool | None = None,
+        max_emd_inr: int | None = None,
+        max_value_inr: int | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
-        """Keyset-paginated tender listing ordered by (last_crawled_at DESC, id DESC)."""
+        """Keyset-paginated tender listing with category and MSME filters."""
         stmt = select(Tender).where(Tender.organization_id == organization_id)
         if status:
             stmt = stmt.where(Tender.status == status)
         if portal_slug:
             stmt = stmt.where(Tender.portal_slug == portal_slug)
+        if category:
+            stmt = stmt.where(Tender.category == category)
+        if location_state:
+            stmt = stmt.where(Tender.location_state == location_state)
+        if msme_exempt is not None:
+            stmt = stmt.where(Tender.is_msme_exempt.is_(msme_exempt))
+        if max_emd_inr is not None:
+            stmt = stmt.where(
+                or_(Tender.emd_amount_inr.is_(None), Tender.emd_amount_inr <= max_emd_inr)
+            )
+        if max_value_inr is not None:
+            stmt = stmt.where(
+                or_(
+                    Tender.estimated_value_inr.is_(None),
+                    Tender.estimated_value_inr <= max_value_inr,
+                )
+            )
         if cursor:
             cursor_ts, cursor_id = decode_tender_cursor(cursor)
             stmt = stmt.where(tuple_(Tender.last_crawled_at, Tender.id) < (cursor_ts, cursor_id))

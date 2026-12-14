@@ -2,10 +2,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.v1.deps import get_ingestion_repo, get_reporting_repo, get_tender_repo
+from app.api.v1.deps import (
+    get_ingestion_repo,
+    get_optional_category_repo,
+    get_reporting_repo,
+    get_tender_repo,
+)
 from app.core.auth import AuthContext, get_auth_context
+from app.domain.categorizer import classify_tender_category
 from app.domain.models import PortalRecord, TenderRecord
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
+from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.reporting_repo import ReportingRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
@@ -30,6 +37,12 @@ def _to_tender_out(record: TenderRecord) -> TenderOut:
         portal_id=record.portal_id,
         created_by_user_id=record.created_by_user_id,
         portal_slug=record.portal_slug,
+        category=record.category,
+        location_state=record.location_state,
+        location_city=record.location_city,
+        estimated_value_inr=record.estimated_value_inr,
+        emd_amount_inr=record.emd_amount_inr,
+        is_msme_exempt=record.is_msme_exempt,
         title=record.title,
         issuing_authority=record.issuing_authority,
         reference_number=record.reference_number,
@@ -59,11 +72,20 @@ def create_or_import_tender(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
 ) -> TenderOut:
     """Create or idempotently update a tender record for the authenticated organization."""
     canonical_url = canonicalize_url(str(payload.tender_url))
     cleaned_title = collapse_whitespace(payload.title)
     ref_number = normalize_tender_reference(payload.reference_number, canonical_url, cleaned_title)
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
+    resolved_category = (
+        payload.category.strip().lower()
+        if payload.category
+        else classify_tender_category(cleaned_title, category_keywords=keyword_map)
+    )
 
     extra = dict(payload.extra_data)
     if payload.document_links:
@@ -74,6 +96,12 @@ def create_or_import_tender(
         portal_id=payload.portal_id,
         created_by_user_id=auth.user_id,
         portal_slug=payload.portal_slug.strip(),
+        category=resolved_category,
+        location_state=payload.location_state.strip() if payload.location_state else None,
+        location_city=payload.location_city.strip() if payload.location_city else None,
+        estimated_value_inr=payload.estimated_value_inr,
+        emd_amount_inr=payload.emd_amount_inr,
+        is_msme_exempt=bool(payload.is_msme_exempt),
         title=cleaned_title,
         issuing_authority=(
             collapse_whitespace(payload.issuing_authority) if payload.issuing_authority else None
@@ -93,7 +121,11 @@ def create_or_import_tender(
         entity_id=record.id,
         tender_id=record.id,
         portal_id=record.portal_id,
-        details={"portal_slug": record.portal_slug, "reference_number": record.reference_number},
+        details={
+            "portal_slug": record.portal_slug,
+            "category": record.category,
+            "reference_number": record.reference_number,
+        },
     )
     return _to_tender_out(record)
 
@@ -103,7 +135,7 @@ def get_tenders_summary(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     reporting_repo: ReportingRepositoryProtocol = Depends(get_reporting_repo),  # noqa: B008
 ) -> TenderSummaryOut:
-    """Return optimized SQL reporting summary across the organization's tenders."""
+    """Return optimized SQL reporting summary across categories, portals, and MSMEs."""
     return reporting_repo.get_tender_summary(auth.organization_id)
 
 
@@ -113,7 +145,7 @@ def get_tender_suggestions(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     reporting_repo: ReportingRepositoryProtocol = Depends(get_reporting_repo),  # noqa: B008
 ) -> TenderSuggestionsListOut:
-    """Suggest open tenders personalized from the user's recorded activity."""
+    """Suggest open tenders matching the small business profile and user activity."""
     ranked = reporting_repo.get_suggested_tenders(
         organization_id=auth.organization_id,
         user_id=auth.user_id,
@@ -131,17 +163,27 @@ def get_tender_suggestions(
 def list_tenders(
     status_filter: str | None = Query(default=None, alias="status"),
     portal_slug: str | None = Query(default=None),
+    category: str | None = Query(default=None),
+    location_state: str | None = Query(default=None),
+    msme_exempt: bool | None = Query(default=None),
+    max_emd: int | None = Query(default=None, ge=0),
+    max_value: int | None = Query(default=None, ge=0),
     cursor: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
 ) -> TenderListOut:
-    """List tenders scoped to the authenticated organization using keyset pagination."""
+    """List tenders scoped to organization with category, state, and MSME/EMD filters."""
     try:
         records, next_cursor, has_more = tender_repo.list_tenders_paginated(
             auth.organization_id,
             status=status_filter,
             portal_slug=portal_slug,
+            category=category,
+            location_state=location_state,
+            msme_exempt=msme_exempt,
+            max_emd_inr=max_emd,
+            max_value_inr=max_value,
             cursor=cursor,
             limit=limit,
         )

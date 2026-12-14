@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urljoin
 
@@ -127,5 +127,6 @@ class TenderConnector(ABC):
         allowed_domains: Sequence[str],
         scraper_config: dict[str, Any],
         http_client: SafeHttpClient,
+        category_keywords: Mapping[str, Sequence[str]] | None = None,
     ) -> TenderNormalized:
         """Parse and normalize one discovered tender listing."""

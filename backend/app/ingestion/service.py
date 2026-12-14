@@ -6,6 +6,7 @@ from app.connectors.registry import get_connector
 from app.core.security import SSRFViolationError
 from app.domain.models import CrawlJobRecord
 from app.domain.rules import canonicalize_url
+from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 
@@ -25,6 +26,7 @@ def run_portal_crawl(
     tender_repo: TenderRepositoryProtocol,
     ingestion_repo: IngestionRepositoryProtocol,
     http_client: SafeHttpClient,
+    category_repo: CategoryRepositoryProtocol | None = None,
     default_max_pages: int = 5,
     default_max_items: int = 100,
 ) -> CrawlJobRecord:
@@ -57,6 +59,7 @@ def run_portal_crawl(
         **portal.crawl_limits,
     }
     connector = get_connector(portal.slug, portal.scraper_config)
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
 
     try:
         refs = connector.discover(
@@ -76,12 +79,19 @@ def run_portal_crawl(
                     allowed_domains=portal.allowed_domains,
                     scraper_config=portal.scraper_config,
                     http_client=http_client,
+                    category_keywords=keyword_map,
                 )
                 _, created = tender_repo.upsert_tender(
                     organization_id=organization_id,
                     portal_id=portal.id,
                     created_by_user_id=user_id,
                     portal_slug=normalized.portal_slug,
+                    category=normalized.category,
+                    location_state=normalized.location_state,
+                    location_city=normalized.location_city,
+                    estimated_value_inr=normalized.estimated_value_inr,
+                    emd_amount_inr=normalized.emd_amount_inr,
+                    is_msme_exempt=normalized.is_msme_exempt,
                     title=normalized.title,
                     issuing_authority=normalized.issuing_authority,
                     reference_number=normalized.reference_number,

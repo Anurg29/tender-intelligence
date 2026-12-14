@@ -18,6 +18,12 @@ class TenderNormalized(BaseModel):
     """Canonical tender record produced by any TenderConnector or API import."""
 
     portal_slug: str = Field(min_length=1, max_length=120)
+    category: str = Field(default="general", min_length=1, max_length=80)
+    location_state: str | None = Field(default=None, max_length=120)
+    location_city: str | None = Field(default=None, max_length=120)
+    estimated_value_inr: int | None = Field(default=None, ge=0)
+    emd_amount_inr: int | None = Field(default=None, ge=0)
+    is_msme_exempt: bool = False
     title: str = Field(min_length=1, max_length=500)
     issuing_authority: str | None = Field(default=None, max_length=300)
     reference_number: str = Field(min_length=1, max_length=160)
@@ -35,6 +41,12 @@ class TenderCreate(BaseModel):
 
     portal_slug: str = Field(min_length=1, max_length=120)
     portal_id: UUID | None = None
+    category: str | None = Field(default=None, min_length=1, max_length=80)
+    location_state: str | None = Field(default=None, max_length=120)
+    location_city: str | None = Field(default=None, max_length=120)
+    estimated_value_inr: int | None = Field(default=None, ge=0)
+    emd_amount_inr: int | None = Field(default=None, ge=0)
+    is_msme_exempt: bool | None = None
     title: str = Field(min_length=1, max_length=500)
     issuing_authority: str | None = Field(default=None, max_length=300)
     reference_number: str | None = Field(default=None, max_length=160)
@@ -54,6 +66,12 @@ class TenderOut(BaseModel):
     portal_id: UUID | None
     created_by_user_id: UUID | None
     portal_slug: str
+    category: str
+    location_state: str | None = None
+    location_city: str | None = None
+    estimated_value_inr: int | None = None
+    emd_amount_inr: int | None = None
+    is_msme_exempt: bool = False
     title: str
     issuing_authority: str | None
     reference_number: str
@@ -88,6 +106,13 @@ class PortalSummaryOut(BaseModel):
     open_count: int
 
 
+class CategorySummaryOut(BaseModel):
+    category: str
+    total: int
+    open_count: int
+    msme_exempt_count: int
+
+
 class TenderSummaryOut(BaseModel):
     """Aggregated reporting metrics across an organization's tenders."""
 
@@ -97,8 +122,10 @@ class TenderSummaryOut(BaseModel):
     amended_count: int
     cancelled_count: int
     closing_within_7_days: int
+    msme_exempt_count: int = 0
     latest_crawled_at: datetime | None = None
     by_portal: list[PortalSummaryOut] = Field(default_factory=list)
+    by_category: list[CategorySummaryOut] = Field(default_factory=list)
 
 
 class TenderActivityCreate(BaseModel):

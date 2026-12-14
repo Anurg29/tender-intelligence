@@ -7,6 +7,7 @@ from app.api.v1.deps import (
     get_app_settings,
     get_http_client,
     get_ingestion_repo,
+    get_optional_category_repo,
     get_tender_repo,
 )
 from app.connectors.base import SafeHttpClient
@@ -15,6 +16,7 @@ from app.core.config import Settings
 from app.core.security import _host_matches_allowlist
 from app.domain.models import CrawlJobRecord, PortalRecord
 from app.ingestion.service import PortalNotFoundError, run_portal_crawl
+from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 from app.schemas.ingestion import CrawlRunCreate, CrawlRunOut, CrawlStats
@@ -106,6 +108,9 @@ def start_crawl_run(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
 ) -> CrawlRunOut:
@@ -119,6 +124,7 @@ def start_crawl_run(
             tender_repo=tender_repo,
             ingestion_repo=ingestion_repo,
             http_client=http_client,
+            category_repo=category_repo,
             default_max_pages=settings.crawl_max_pages,
             default_max_items=settings.crawl_max_items,
         )

@@ -1,7 +1,7 @@
 import hashlib
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -9,6 +9,7 @@ from uuid import UUID
 from bs4 import BeautifulSoup
 
 from app.connectors.base import SafeHttpClient
+from app.domain.categorizer import classify_tender_category, extract_msme_signals
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
@@ -117,6 +118,7 @@ def sync_single_website(
     http_client: SafeHttpClient,
     embed_fn: EmbedFn | None = None,
     embedding_model_name: str = "intfloat/multilingual-e5-base",
+    category_keywords: Mapping[str, Sequence[str]] | None = None,
 ) -> WebsiteSyncResultOut:
     """Fetch website URL from DB, detect updates, and switch active index to new info."""
     link = website_repo.get_website_link(organization_id, website_id)
@@ -181,11 +183,26 @@ def sync_single_website(
             portal_slug = str(link.scraper_config.get("portal_slug") or host)
             title = extracted_title or link.name
             ref_num = normalize_tender_reference(None, canonical_final, link.name)
+            detected_cat = str(
+                link.scraper_config.get("category")
+                or classify_tender_category(
+                    title,
+                    normalized_text,
+                    category_keywords=category_keywords,
+                )
+            )
+            msme = extract_msme_signals(normalized_text)
             tender_rec, _ = tender_repo.upsert_tender(
                 organization_id=organization_id,
                 portal_id=link.portal_id,
                 created_by_user_id=user_id or link.created_by_user_id,
                 portal_slug=portal_slug,
+                category=detected_cat,
+                location_state=link.scraper_config.get("location_state"),
+                location_city=link.scraper_config.get("location_city"),
+                estimated_value_inr=msme.estimated_value_inr,
+                emd_amount_inr=msme.emd_amount_inr,
+                is_msme_exempt=msme.is_msme_exempt,
                 title=title[:500],
                 issuing_authority=link.scraper_config.get("issuing_authority"),
                 reference_number=ref_num,

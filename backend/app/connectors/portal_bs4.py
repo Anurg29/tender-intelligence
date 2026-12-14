@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin
@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup, Tag
 from pydantic import HttpUrl, TypeAdapter
 
 from app.connectors.base import SafeHttpClient, TenderConnector
+from app.domain.categorizer import classify_tender_category, extract_msme_signals
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
 from app.schemas.tender import DiscoveredListingRef, TenderNormalized
 
@@ -165,6 +166,7 @@ class ConfigurableBs4Connector(TenderConnector):
         allowed_domains: Sequence[str],
         scraper_config: dict[str, Any],
         http_client: SafeHttpClient,
+        category_keywords: Mapping[str, Sequence[str]] | None = None,
     ) -> TenderNormalized:
         selectors = self._selectors(scraper_config)
         tender_url_str = canonicalize_url(str(listing_ref.tender_url))
@@ -197,6 +199,9 @@ class ConfigurableBs4Connector(TenderConnector):
             warnings.append(f"deadline_at: {dl_warn}")
 
         status = _normalize_status(_select_text(soup, selectors.get("status_selector")))
+        full_text = collapse_whitespace(soup.get_text(" ", strip=True))
+        category = classify_tender_category(title, full_text, category_keywords=category_keywords)
+        msme = extract_msme_signals(full_text)
 
         doc_links: list[HttpUrl] = []
         seen_docs: set[str] = set()
@@ -210,6 +215,10 @@ class ConfigurableBs4Connector(TenderConnector):
 
         return TenderNormalized(
             portal_slug=portal_slug,
+            category=category,
+            estimated_value_inr=msme.estimated_value_inr,
+            emd_amount_inr=msme.emd_amount_inr,
+            is_msme_exempt=msme.is_msme_exempt,
             title=title[:500],
             issuing_authority=authority[:300] if authority else None,
             reference_number=reference_number[:160],
