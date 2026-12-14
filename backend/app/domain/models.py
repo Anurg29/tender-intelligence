@@ -1,0 +1,168 @@
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+
+@dataclass(slots=True)
+class OrganizationRecord:
+    id: UUID
+    name: str
+    business_categories: list[str]
+    preferred_states: list[str]
+    annual_turnover_inr: int | None
+    is_msme_registered: bool
+    max_emd_inr: int | None
+    created_at: datetime
+    updated_at: datetime
+    organization_tier: str = "msme"
+    gst_number: str | None = None
+    pan_number: str | None = None
+    udyam_number: str | None = None
+    registered_address: str | None = None
+    signatory_name: str | None = None
+    signatory_designation: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    certifications: list[str] = field(default_factory=list)
+    past_projects: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class PortalRecord:
+    id: UUID
+    organization_id: UUID
+    created_by_user_id: UUID | None
+    name: str
+    slug: str
+    listing_url: str
+    scraper_config: dict[str, Any]
+    allowed_domains: list[str]
+    crawl_limits: dict[str, Any]
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class TenderRecord:
+    id: UUID
+    organization_id: UUID
+    portal_id: UUID | None
+    created_by_user_id: UUID | None
+    portal_slug: str
+    category: str
+    location_state: str | None
+    location_city: str | None
+    estimated_value_inr: int | None
+    emd_amount_inr: int | None
+    is_msme_exempt: bool
+    title: str
+    issuing_authority: str | None
+    reference_number: str
+    tender_url: str
+    published_at: datetime | None
+    deadline_at: datetime | None
+    status: str
+    extra_data: dict[str, Any]
+    first_seen_at: datetime
+    last_crawled_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class CrawlJobRecord:
+    id: UUID
+    organization_id: UUID
+    portal_id: UUID | None
+    triggered_by_user_id: UUID | None
+    job_type: str
+    idempotency_key: str
+    status: str
+    retry_count: int
+    stats: dict[str, int] = field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class UserRecord:
+    id: UUID
+    organization_id: UUID
+    email: str
+    full_name: str
+    password_hash: str
+    role: str
+    is_active: bool
+    last_login_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class WebsiteLinkRecord:
+    id: UUID
+    organization_id: UUID
+    portal_id: UUID | None
+    tender_id: UUID | None
+    created_by_user_id: UUID | None
+    name: str
+    website_url: str
+    allowed_domains: list[str]
+    scraper_config: dict[str, Any]
+    sync_interval_hours: int
+    is_active: bool
+    last_fetched_at: datetime | None
+    next_fetch_at: datetime
+    last_content_hash: str | None
+    last_status: str
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class CategoryMasterRecord:
+    id: UUID
+    slug: str
+    display_name: str
+    description: str | None
+    keywords: list[str]
+    is_active: bool
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class DocumentRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID
+    uploaded_by_user_id: UUID | None
+    filename: str
+    mime_type: str
+    sha256: str
+    storage_path: str
+    current_version_id: UUID | None
+    created_at: datetime
+    chunk_count: int = 0
+
+
+@dataclass(slots=True)
+class BidPacketRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID
+    created_by_user_id: UUID | None
+    organization_tier: str
+    required_documents: list[dict[str, Any]]
+    generated_sections: dict[str, Any]
+    completeness_score: int
+    status: str
+    created_at: datetime
+    updated_at: datetime
