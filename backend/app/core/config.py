@@ -1,0 +1,72 @@
+from functools import lru_cache
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_env: Literal["development", "staging", "production", "test"] = "development"
+    app_name: str = "Tender Intelligence API"
+    log_level: str = "INFO"
+
+    database_url: str = Field(default="")
+    supabase_url: str = Field(default="")
+    supabase_service_role_key: str = Field(default="")
+    supabase_jwt_secret: str = Field(default="")
+    redis_url: str = Field(default="redis://localhost:6379/0")
+
+    allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
+
+    crawl_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+    crawl_max_response_bytes: int = Field(default=5_242_880, ge=1024, le=20_971_520)
+    crawl_max_pages: int = Field(default=5, ge=1, le=50)
+    crawl_max_items: int = Field(default=100, ge=1, le=1000)
+    crawl_user_agent: str = "TenderIntelligenceBot/0.1 (+https://example.invalid/bot)"
+
+    allow_dev_auth_bypass: bool = True
+    dev_default_tenant_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
+    dev_default_actor_id: str = "dev-operator"
+
+    @field_validator("allow_dev_auth_bypass")
+    @classmethod
+    def forbid_dev_bypass_in_production(cls, v: bool, info: object) -> bool:
+        data = getattr(info, "data", {})
+        if data.get("app_env") == "production" and v:
+            raise ValueError("ALLOW_DEV_AUTH_BYPASS must be false in production.")
+        return v
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+
+    def require_database_url(self) -> str:
+        if not self.database_url:
+            raise RuntimeError("DATABASE_URL is required but not configured.")
+        return self.database_url
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        """Normalize Postgres URLs to SQLAlchemy's psycopg3 dialect."""
+        raw = self.require_database_url().strip()
+        if raw.startswith("postgres://"):
+            return "postgresql+psycopg://" + raw[len("postgres://") :]
+        if raw.startswith("postgresql://"):
+            return "postgresql+psycopg://" + raw[len("postgresql://") :]
+        return raw
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings."""
+    return Settings()
