@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.domain.models import TenderRecord
+from app.schemas.alerts import AlertItemOut, AlertsListOut
 from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
 
 
@@ -19,6 +20,8 @@ class ReportingRepositoryProtocol(Protocol):
         user_id: UUID | None,
         limit: int = 10,
     ) -> list[tuple[TenderRecord, int, str]]: ...
+
+    def get_alerts(self, organization_id: UUID, *, limit: int = 20) -> AlertsListOut: ...
 
 
 class SqlAlchemyReportingRepository:
@@ -289,3 +292,99 @@ class SqlAlchemyReportingRepository:
             )
             results.append((rec, int(r["match_score"]), str(r["reason"])))
         return results
+
+    def get_alerts(self, organization_id: UUID, *, limit: int = 20) -> AlertsListOut:
+        now = datetime.now(UTC)
+        horizon = now + timedelta(days=7)
+
+        deadlines_sql = text(
+            """
+            SELECT id, title, reference_number, deadline_at
+            FROM public.tenders
+            WHERE organization_id = :organization_id
+              AND status = 'open'
+              AND deadline_at IS NOT NULL
+              AND deadline_at >= :now_ts
+              AND deadline_at <= :horizon_ts
+            ORDER BY deadline_at ASC
+            LIMIT :limit
+            """
+        )
+        dl_rows = (
+            self._session.execute(
+                deadlines_sql,
+                {
+                    "organization_id": organization_id,
+                    "now_ts": now,
+                    "horizon_ts": horizon,
+                    "limit": limit,
+                },
+            )
+            .mappings()
+            .all()
+        )
+        items: list[AlertItemOut] = []
+        for r in dl_rows:
+            dl = r["deadline_at"]
+            items.append(
+                AlertItemOut(
+                    id=f"deadline:{r['id']}",
+                    kind="deadline",
+                    severity="warning",
+                    title=f"Upcoming Deadline: {r['title']}",
+                    detail=f"Ref {r['reference_number']} closes on {dl.strftime('%d %b %Y')}",
+                    tender_id=r["id"],
+                    created_at=dl,
+                )
+            )
+
+        act_sql = text(
+            """
+            SELECT id, action, entity_type, tender_id, details, created_at
+            FROM public.activity_logs
+            WHERE organization_id = :organization_id
+              AND action IN (
+                  'website.updated',
+                  'document.uploaded',
+                  'bid.generated',
+                  'crawl.succeeded'
+              )
+            ORDER BY created_at DESC
+            LIMIT :limit
+            """
+        )
+        act_rows = (
+            self._session.execute(
+                act_sql,
+                {"organization_id": organization_id, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        for r in act_rows:
+            action = str(r["action"])
+            kind = "sync" if action == "website.updated" else "activity"
+            severity = "warning" if action == "website.updated" else "info"
+            details = dict(r["details"] or {})
+            items.append(
+                AlertItemOut(
+                    id=f"act:{r['id']}",
+                    kind=kind,
+                    severity=severity,
+                    title=action.replace(".", " ").title(),
+                    detail=(
+                        str(
+                            details.get("filename")
+                            or details.get("website_url")
+                            or details.get("portal_slug")
+                            or action
+                        )
+                    ),
+                    tender_id=r["tender_id"],
+                    created_at=r["created_at"],
+                )
+            )
+
+        items.sort(key=lambda it: it.created_at, reverse=True)
+        trimmed = items[:limit]
+        return AlertsListOut(items=trimmed, total=len(trimmed))

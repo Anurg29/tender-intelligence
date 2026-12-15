@@ -1,7 +1,9 @@
+from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from app.api.v1.deps import (
     get_app_settings,
@@ -9,11 +11,13 @@ from app.api.v1.deps import (
     get_embed_fn,
     get_ingestion_repo,
     get_object_storage,
+    get_ocr_fn,
     get_tender_repo,
 )
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
 from app.domain.models import DocumentRecord
+from app.rag.embeddings import EmbeddingUnavailableError
 from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
@@ -25,6 +29,7 @@ from app.schemas.document import (
 )
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 from app.workers.pdf_indexer import (
+    NoExtractableTextError,
     UploadTooLargeError,
     index_pdf_file_batched,
     stream_to_temp_and_hash,
@@ -95,6 +100,7 @@ def upload_and_index_pdf(
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
     embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    ocr_fn: Callable[[bytes], str] | None = Depends(get_ocr_fn),  # noqa: B008
 ) -> DocumentUploadResultOut:
     """Stream PDF to disk & Object Storage, then parse and index chunks in memory-safe batches."""
     if not tender_repo.get_tender_with_portal(auth.organization_id, tender_id):
@@ -126,6 +132,7 @@ def upload_and_index_pdf(
             doc_repo=doc_repo,
             storage_backend=storage,
             embed_fn=embed_fn,
+            ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
         )
         ingestion_repo.log_activity(
@@ -154,6 +161,46 @@ def upload_and_index_pdf(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=str(exc),
         ) from exc
+    except (NoExtractableTextError, EmbeddingUnavailableError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+@router.get("/{document_id}/download")
+def download_tender_document(
+    document_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+    storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
+) -> Response:
+    """Download or open a stored tender PDF from local storage, Supabase Storage, or source URL."""
+    doc = doc_repo.get_document(auth.organization_id, document_id)
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    local_path = storage.resolve_local_file(storage_path=doc.storage_path)
+    if local_path is not None and local_path.is_file():
+        return FileResponse(
+            path=local_path,
+            media_type=doc.mime_type,
+            filename=doc.filename,
+        )
+
+    signed = storage.create_signed_download_url(storage_path=doc.storage_path)
+    if signed:
+        return RedirectResponse(url=signed, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+    if doc.storage_path.startswith("url:"):
+        return RedirectResponse(
+            url=doc.storage_path[4:], status_code=status.HTTP_307_TEMPORARY_REDIRECT
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Document binary is not available for download.",
+    )

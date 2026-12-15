@@ -34,6 +34,12 @@ class ObjectStorageProtocol(Protocol):
         self, *, object_key: str, expires_in: int = 3600
     ) -> dict[str, str]: ...
 
+    def create_signed_download_url(
+        self, *, storage_path: str, expires_in: int = 3600
+    ) -> str | None: ...
+
+    def resolve_local_file(self, *, storage_path: str) -> Path | None: ...
+
 
 class SupabaseObjectStorage:
     """Streams large PDFs to Supabase Storage private buckets (for multi-100MB/10k-page files)."""
@@ -97,6 +103,29 @@ class SupabaseObjectStorage:
             "expires_in": str(expires_in),
         }
 
+    def create_signed_download_url(
+        self, *, storage_path: str, expires_in: int = 3600
+    ) -> str | None:
+        prefix = f"supabase://{self._bucket}/"
+        if not storage_path.startswith(prefix):
+            return None
+        object_key = quote(storage_path[len(prefix) :], safe="/")
+        url = f"{self._base}/storage/v1/object/sign/{self._bucket}/{object_key}"
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(
+                url,
+                headers=self._headers("application/json"),
+                json={"expiresIn": expires_in},
+            )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Signed download URL failed ({resp.status_code}): {resp.text}")
+        rel = str(resp.json().get("signedURL", ""))
+        return rel if rel.startswith("http") else f"{self._base}/storage/v1{rel}"
+
+    def resolve_local_file(self, *, storage_path: str) -> Path | None:
+        _ = storage_path
+        return None
+
 
 class LocalDiskObjectStorage:
     """Native local disk fallback when Supabase Storage credentials are omitted in dev/test."""
@@ -130,3 +159,15 @@ class LocalDiskObjectStorage:
             "token": "local-dev",
             "expires_in": str(expires_in),
         }
+
+    def create_signed_download_url(
+        self, *, storage_path: str, expires_in: int = 3600
+    ) -> str | None:
+        _ = (storage_path, expires_in)
+        return None
+
+    def resolve_local_file(self, *, storage_path: str) -> Path | None:
+        prefix = f"local://{self._bucket}/"
+        if not storage_path.startswith(prefix):
+            return None
+        return self._resolve_target(storage_path[len(prefix) :])

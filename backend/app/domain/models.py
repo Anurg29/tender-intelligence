@@ -26,6 +26,15 @@ class OrganizationRecord:
     contact_phone: str | None = None
     certifications: list[str] = field(default_factory=list)
     past_projects: list[dict[str, Any]] = field(default_factory=list)
+    registered_city: str | None = None
+    registered_state: str | None = None
+    registered_postal_code: str | None = None
+    registered_country: str = "IN"
+    website_url: str | None = None
+    organization_size: str | None = None
+    business_description: str | None = None
+    primary_contact_user_id: UUID | None = None
+    profile_completed_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -95,12 +104,20 @@ class UserRecord:
     organization_id: UUID
     email: str
     full_name: str
+    phone_number: str | None
+    job_title: str | None
     password_hash: str
     role: str
     is_active: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    preferred_language: str = "en"
+    notification_preferences: dict[str, Any] = field(default_factory=dict)
+    avatar_storage_path: str | None = None
+    email_verified_at: datetime | None = None
+    last_password_changed_at: datetime | None = None
+    mfa_enabled: bool = False
 
 
 @dataclass(slots=True)

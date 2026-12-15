@@ -33,6 +33,15 @@ class OrganizationOut(BaseModel):
     signatory_designation: str | None = None
     contact_email: str | None = None
     contact_phone: str | None = None
+    registered_city: str | None = None
+    registered_state: str | None = None
+    registered_postal_code: str | None = None
+    registered_country: str = "IN"
+    website_url: str | None = None
+    organization_size: str | None = None
+    business_description: str | None = None
+    primary_contact_user_id: UUID | None = None
+    profile_completed_at: datetime | None = None
     certifications: list[str] = Field(default_factory=list)
     past_projects: list[PastProjectItem] = Field(default_factory=list)
     created_at: datetime
@@ -57,5 +66,12 @@ class OrganizationProfileUpdate(BaseModel):
     signatory_designation: str | None = Field(default=None, max_length=120)
     contact_email: str | None = Field(default=None, max_length=160)
     contact_phone: str | None = Field(default=None, max_length=32)
+    registered_city: str | None = Field(default=None, max_length=120)
+    registered_state: str | None = Field(default=None, max_length=120)
+    registered_postal_code: str | None = Field(default=None, max_length=20)
+    registered_country: str | None = Field(default=None, min_length=2, max_length=2)
+    website_url: str | None = Field(default=None, max_length=500)
+    organization_size: str | None = Field(default=None, max_length=80)
+    business_description: str | None = Field(default=None, max_length=2_000)
     certifications: list[str] | None = None
     past_projects: list[PastProjectItem] | None = None

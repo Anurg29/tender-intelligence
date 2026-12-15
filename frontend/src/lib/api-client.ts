@@ -1,0 +1,228 @@
+import type {
+  AlertItem,
+  AuthTokenResponse,
+  BidPacket,
+  CategoryMaster,
+  DocumentRecord,
+  DocumentUploadResult,
+  Organization,
+  OrganizationTier,
+  RagQueryResponse,
+  Tender,
+  TenderEligibility,
+  TenderListOut,
+  TenderSuggestion,
+  TenderSummary,
+  User,
+  WebsiteLink,
+  WebsiteSyncResult,
+} from "../types/api";
+
+const STORAGE_KEY = "tender_intel.session";
+
+export interface StoredSession {
+  access_token: string;
+  refresh_token: string;
+  user: User;
+}
+
+export const sessionStore = {
+  get(): StoredSession | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as StoredSession) : null;
+    } catch {
+      return null;
+    }
+  },
+  set(data: StoredSession): void {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  },
+  clear(): void {
+    localStorage.removeItem(STORAGE_KEY);
+  },
+};
+
+async function parseError(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (body.detail) return JSON.stringify(body.detail);
+  } catch {
+    // Fallback to HTTP status text
+  }
+  return `Request failed (${res.status})`;
+}
+
+async function rawFetch(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true,
+): Promise<Response> {
+  const current = sessionStore.get();
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (current?.access_token) {
+    headers.set("Authorization", `Bearer ${current.access_token}`);
+  }
+
+  const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  if (res.status === 401 && allowRefresh && current?.refresh_token) {
+    const refreshRes = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: current.refresh_token }),
+    });
+    if (refreshRes.ok) {
+      const next = (await refreshRes.json()) as AuthTokenResponse;
+      sessionStore.set({
+        access_token: next.access_token,
+        refresh_token: next.refresh_token,
+        user: next.user,
+      });
+      return rawFetch(path, init, false);
+    }
+    sessionStore.clear();
+  }
+  return res;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await rawFetch(path, init);
+  if (!res.ok) {
+    throw new Error(await parseError(res));
+  }
+  return (await res.json()) as T;
+}
+
+export interface TenderQueryParams {
+  category?: string;
+  location_state?: string;
+  msme_exempt?: boolean;
+  max_emd?: number;
+  status?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== "") sp.set(k, String(v));
+  });
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+export const apiClient = {
+  // Auth
+  login: (email: string, password: string) =>
+    request<AuthTokenResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (payload: {
+    email: string;
+    password: string;
+    full_name: string;
+    organization_name: string;
+  }) =>
+    request<AuthTokenResponse>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  me: () => request<User>("/auth/me"),
+  updateMe: (body: Partial<User>) =>
+    request<User>("/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
+
+  // Categories & Organizations (Vault)
+  listCategories: () => request<CategoryMaster[]>("/categories"),
+  createCategory: (body: {
+    slug: string;
+    display_name: string;
+    description?: string;
+    keywords: string[];
+  }) => request<CategoryMaster>("/categories", { method: "POST", body: JSON.stringify(body) }),
+  getOrg: () => request<Organization>("/organizations/me"),
+  updateOrg: (body: Partial<Organization>) =>
+    request<Organization>("/organizations/me", { method: "PATCH", body: JSON.stringify(body) }),
+
+  // Tenders, Discovery, Eligibility & Summary
+  listTenders: (params: TenderQueryParams = {}) =>
+    request<TenderListOut>(`/tenders${buildQuery({ ...params })}`),
+  getTender: (id: string) => request<Tender>(`/tenders/${id}`),
+  createTender: (body: {
+    portal_slug: string;
+    category?: string;
+    location_state?: string;
+    estimated_value_inr?: number;
+    emd_amount_inr?: number;
+    is_msme_exempt?: boolean;
+    title: string;
+    issuing_authority?: string;
+    reference_number?: string;
+    tender_url: string;
+    deadline_at?: string;
+  }) => request<Tender>("/tenders", { method: "POST", body: JSON.stringify(body) }),
+  getSummary: () => request<TenderSummary>("/tenders/summary"),
+  getSuggestions: () => request<{ items: TenderSuggestion[] }>("/tenders/suggestions"),
+  getEligibility: (tenderId: string) =>
+    request<TenderEligibility>(`/tenders/${tenderId}/eligibility`),
+  recordActivity: (tenderId: string, action: "viewed" | "saved" | "dismissed") =>
+    request<{ status: string }>(`/tenders/${tenderId}/activity`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+
+  // Documents (10k-page streaming upload & download)
+  listDocuments: (tenderId?: string) =>
+    request<DocumentRecord[]>(`/documents${buildQuery({ tender_id: tenderId })}`),
+  uploadPdf: (tenderId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("tender_id", tenderId);
+    fd.append("file", file);
+    return request<DocumentUploadResult>("/documents/upload", { method: "POST", body: fd });
+  },
+  downloadDocumentBlob: async (docId: string): Promise<Blob> => {
+    const res = await rawFetch(`/documents/${docId}/download`);
+    if (!res.ok) throw new Error(await parseError(res));
+    return res.blob();
+  },
+
+  // Hybrid RAG Q&A
+  queryRag: (payload: { tender_id?: string | null; question: string; max_citations?: number }) =>
+    request<RagQueryResponse>("/rag/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Resume-Maker Bid Packet Builder
+  generateBid: (
+    tenderId: string,
+    payload: { organization_tier?: OrganizationTier; custom_notes?: string } = {},
+  ) =>
+    request<BidPacket>(`/bids/${tenderId}/generate`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getBid: (tenderId: string) => request<BidPacket>(`/bids/${tenderId}`),
+  exportBidBlob: async (tenderId: string, format: "pdf" | "docx"): Promise<Blob> => {
+    const res = await rawFetch(`/bids/${tenderId}/export?format=${format}`);
+    if (!res.ok) throw new Error(await parseError(res));
+    return res.blob();
+  },
+
+  // 4-Hr Websites Sync & Alerts
+  listWebsites: () => request<WebsiteLink[]>("/websites"),
+  storeWebsite: (body: {
+    name: string;
+    website_url: string;
+    tender_id?: string;
+    sync_interval_hours?: number;
+  }) => request<WebsiteLink>("/websites", { method: "POST", body: JSON.stringify(body) }),
+  syncWebsiteNow: (websiteId: string) =>
+    request<WebsiteSyncResult>(`/websites/${websiteId}/sync`, { method: "POST" }),
+  listAlerts: () => request<{ items: AlertItem[]; total: number }>("/alerts"),
+};

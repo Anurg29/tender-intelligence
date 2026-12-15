@@ -26,6 +26,8 @@ from app.main import create_app
 from app.repositories.auth_repo import EmailAlreadyExistsError
 from app.repositories.category_repo import normalize_keywords
 from app.repositories.org_repo import apply_org_profile_updates
+from app.repositories.vector_repo import VectorChunkMatch
+from app.schemas.alerts import AlertItemOut, AlertsListOut
 from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
 from app.storage.object_store import LocalDiskObjectStorage
 
@@ -38,6 +40,7 @@ class InMemoryAuthRepository:
     def __init__(self) -> None:
         self.users: dict[UUID, UserRecord] = {}
         self.organizations: dict[UUID, OrganizationRecord] = {}
+        self.refresh_tokens: dict[str, tuple[UUID, datetime, bool]] = {}
 
     def ensure_org(self, org_id: UUID, name: str = "Test Organization") -> OrganizationRecord:
         if org_id not in self.organizations:
@@ -74,6 +77,8 @@ class InMemoryAuthRepository:
             organization_id=org_id,
             email=email,
             full_name=full_name,
+            phone_number=None,
+            job_title=None,
             password_hash=password_hash,
             role="admin",
             is_active=True,
@@ -103,6 +108,51 @@ class InMemoryAuthRepository:
         now = datetime.now(UTC)
         user.last_login_at = now
         user.updated_at = now
+        return user
+
+    def update_profile(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+        *,
+        full_name: str | None,
+        phone_number: str | None,
+        job_title: str | None,
+        preferred_language: str | None,
+        notification_preferences: dict[str, bool] | None,
+    ) -> UserRecord:
+        user = self.get_user_by_id(organization_id, user_id)
+        if not user:
+            raise LookupError("User not found.")
+        if full_name is not None:
+            user.full_name = full_name.strip()
+        if phone_number is not None:
+            user.phone_number = phone_number.strip() or None
+        if job_title is not None:
+            user.job_title = job_title.strip() or None
+        if preferred_language is not None:
+            user.preferred_language = preferred_language.strip().lower()
+        if notification_preferences is not None:
+            user.notification_preferences = dict(notification_preferences)
+        user.updated_at = datetime.now(UTC)
+        return user
+
+    def create_refresh_token(
+        self, *, user: UserRecord, token_hash: str, expires_at: datetime
+    ) -> None:
+        self.refresh_tokens[token_hash] = (user.id, expires_at, False)
+
+    def rotate_refresh_token(
+        self, *, token_hash: str, replacement_hash: str, replacement_expires_at: datetime
+    ) -> UserRecord | None:
+        stored = self.refresh_tokens.get(token_hash)
+        if stored is None or stored[2] or stored[1] <= datetime.now(UTC):
+            return None
+        user = self.users.get(stored[0])
+        if user is None or not user.is_active:
+            return None
+        self.refresh_tokens[token_hash] = (stored[0], stored[1], True)
+        self.refresh_tokens[replacement_hash] = (user.id, replacement_expires_at, False)
         return user
 
 
@@ -419,6 +469,13 @@ class InMemoryOrgRepository:
         signatory_designation: str | None = None,
         contact_email: str | None = None,
         contact_phone: str | None = None,
+        registered_city: str | None = None,
+        registered_state: str | None = None,
+        registered_postal_code: str | None = None,
+        registered_country: str | None = None,
+        website_url: str | None = None,
+        organization_size: str | None = None,
+        business_description: str | None = None,
         certifications: list[str] | None = None,
         past_projects: list[dict[str, Any]] | None = None,
     ) -> OrganizationRecord:
@@ -440,6 +497,13 @@ class InMemoryOrgRepository:
             signatory_designation=signatory_designation,
             contact_email=contact_email,
             contact_phone=contact_phone,
+            registered_city=registered_city,
+            registered_state=registered_state,
+            registered_postal_code=registered_postal_code,
+            registered_country=registered_country,
+            website_url=website_url,
+            organization_size=organization_size,
+            business_description=business_description,
             certifications=certifications,
             past_projects=past_projects,
         )
@@ -590,6 +654,50 @@ class InMemoryReportingRepository:
 
         scored.sort(key=lambda item: (item[1], item[0].last_crawled_at), reverse=True)
         return scored[:limit]
+
+    def get_alerts(self, organization_id: UUID, *, limit: int = 20) -> AlertsListOut:
+        now = datetime.now(UTC)
+        horizon = now + timedelta(days=7)
+        items: list[AlertItemOut] = []
+        for t in self._tender_repo.tenders.values():
+            if (
+                t.organization_id == organization_id
+                and t.status == "open"
+                and t.deadline_at is not None
+                and now <= t.deadline_at <= horizon
+            ):
+                items.append(
+                    AlertItemOut(
+                        id=f"deadline:{t.id}",
+                        kind="deadline",
+                        severity="warning",
+                        title=f"Upcoming Deadline: {t.title}",
+                        detail=f"Ref {t.reference_number}",
+                        tender_id=t.id,
+                        created_at=t.deadline_at,
+                    )
+                )
+        for idx, act in enumerate(self._ingestion_repo.activity_logs):
+            if act["organization_id"] == organization_id and act["action"] in (
+                "website.updated",
+                "document.uploaded",
+                "bid.generated",
+                "crawl.succeeded",
+            ):
+                items.append(
+                    AlertItemOut(
+                        id=f"act:{idx}:{act.get('entity_id')}",
+                        kind="sync" if act["action"] == "website.updated" else "activity",
+                        severity="warning" if act["action"] == "website.updated" else "info",
+                        title=str(act["action"]).replace(".", " ").title(),
+                        detail=str(act["action"]),
+                        tender_id=act["tender_id"],
+                        created_at=now,
+                    )
+                )
+        items.sort(key=lambda x: x.created_at, reverse=True)
+        trimmed = items[:limit]
+        return AlertsListOut(items=trimmed, total=len(trimmed))
 
 
 class InMemoryWebsiteRepository:
@@ -809,6 +917,12 @@ class InMemoryDocumentRepository:
         self.documents: dict[UUID, DocumentRecord] = {}
         self.chunks: list[dict[str, Any]] = []
 
+    def get_document(self, organization_id: UUID, document_id: UUID) -> DocumentRecord | None:
+        doc = self.documents.get(document_id)
+        if doc and doc.organization_id == organization_id:
+            return doc
+        return None
+
     def get_document_by_sha(
         self, organization_id: UUID, tender_id: UUID, sha256: str
     ) -> DocumentRecord | None:
@@ -975,6 +1089,54 @@ class InMemoryBidRepository:
         return self.packets.get((organization_id, tender_id))
 
 
+class InMemoryVectorRepository:
+    """In-memory hybrid lexical/chunk search double backed by InMemoryDocumentRepository."""
+
+    def __init__(self, doc_repo: InMemoryDocumentRepository) -> None:
+        self._doc_repo = doc_repo
+
+    def hybrid_search_rrf(
+        self,
+        *,
+        organization_id: UUID,
+        query_text: str,
+        query_embedding: list[float],
+        tender_id: UUID | None = None,
+        dense_k: int = 30,
+        fts_k: int = 30,
+        final_k: int = 20,
+        rrf_k: int = 60,
+        current_only: bool = True,
+    ) -> list[VectorChunkMatch]:
+        _ = (query_embedding, dense_k, fts_k, rrf_k)
+        terms = {w.lower().strip("?.,") for w in query_text.split() if len(w) > 2}
+        matches: list[VectorChunkMatch] = []
+        for ch in self._doc_repo.chunks:
+            if ch["organization_id"] != organization_id:
+                continue
+            if current_only and not ch["is_current"]:
+                continue
+            if tender_id is not None and ch["tender_id"] != tender_id:
+                continue
+            text_l = str(ch["content"]).lower()
+            overlap = sum(1 for t in terms if t in text_l)
+            score = 0.02 + 0.03 * overlap
+            matches.append(
+                VectorChunkMatch(
+                    id=UUID(str(ch["id"])),
+                    tender_id=ch["tender_id"],
+                    document_version_id=ch["document_version_id"],
+                    page_number=int(ch["page_number"]),
+                    section_path=ch["section_path"],
+                    content=str(ch["content"]),
+                    metadata={},
+                    score=score,
+                )
+            )
+        matches.sort(key=lambda m: m.score, reverse=True)
+        return matches[:final_k]
+
+
 def public_dns_resolver(host: str, _port: int | None) -> list[str]:
     if host in {"127.0.0.1", "localhost"}:
         return ["127.0.0.1"]
@@ -1009,10 +1171,13 @@ def test_client(tmp_path: Path) -> Iterator[TestClient]:
     app.state.reporting_repo = InMemoryReportingRepository(tender_repo, ingestion_repo, auth_repo)
     app.state.website_repo = InMemoryWebsiteRepository()
     app.state.category_repo = InMemoryCategoryRepository()
-    app.state.document_repo = InMemoryDocumentRepository()
+    doc_repo = InMemoryDocumentRepository()
+    app.state.document_repo = doc_repo
     app.state.bid_repo = InMemoryBidRepository()
+    app.state.vector_repo = InMemoryVectorRepository(doc_repo)
     app.state.object_storage = LocalDiskObjectStorage(tmp_path / "storage")
     app.state.embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
+    app.state.query_embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:
         yield client

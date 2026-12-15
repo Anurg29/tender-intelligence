@@ -1,5 +1,6 @@
 import hashlib
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import UUID
@@ -8,6 +9,7 @@ import pymupdf
 
 from app.domain.models import DocumentRecord
 from app.domain.rules import collapse_whitespace
+from app.rag.embeddings import EmbeddingUnavailableError
 from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 from app.workers.sync_service import EmbedFn, _chunk_pages
@@ -15,6 +17,10 @@ from app.workers.sync_service import EmbedFn, _chunk_pages
 
 class UploadTooLargeError(ValueError):
     """Raised when a streamed file exceeds max_pdf_upload_bytes."""
+
+
+class NoExtractableTextError(ValueError):
+    """Raised when OCR is required instead of silently activating an empty index."""
 
 
 def stream_to_temp_and_hash(
@@ -62,7 +68,13 @@ def _flush_chunk_batch(
     if not pending_chunks:
         return 0
     texts = [str(c["content"]) for c in pending_chunks]
-    embeddings = embed_fn(texts) if embed_fn is not None else [[0.0] * 768 for _ in texts]
+    if embed_fn is None:
+        raise EmbeddingUnavailableError(
+            "No embedding service configured; refusing to store zero-value vectors."
+        )
+    embeddings = embed_fn(texts)
+    if len(embeddings) != len(texts) or any(len(vector) != 768 for vector in embeddings):
+        raise ValueError("Embedding provider returned an invalid vector count or dimension.")
     return doc_repo.append_chunk_batch(
         organization_id=organization_id,
         tender_id=tender_id,
@@ -84,6 +96,7 @@ def index_pdf_file_batched(
     doc_repo: DocumentRepositoryProtocol,
     storage_backend: ObjectStorageProtocol,
     embed_fn: EmbedFn | None = None,
+    ocr_fn: Callable[[bytes], str] | None = None,
     batch_size: int = 64,
 ) -> tuple[DocumentRecord, int, int, bool]:
     """Store large PDF in object storage and index page chunks in memory-bounded batches."""
@@ -122,9 +135,19 @@ def index_pdf_file_batched(
         pending_chunks: list[dict[str, Any]] = []
         for idx, page in enumerate(pdf, start=1):
             page_text = collapse_whitespace(page.get_text("text"))
+            extraction_method = "text"
+            if not page_text and ocr_fn is not None:
+                pixmap = page.get_pixmap(
+                    matrix=pymupdf.Matrix(2, 2),  # type: ignore[no-untyped-call]
+                    alpha=False,
+                )
+                page_text = collapse_whitespace(ocr_fn(pixmap.tobytes("png")))
+                extraction_method = "transformer_ocr"
             if not page_text:
                 continue
             page_chunks = _chunk_pages([(idx, page_text)], source_url=storage_path)
+            for chunk in page_chunks:
+                chunk["metadata"]["extraction_method"] = extraction_method
             pending_chunks.extend(page_chunks)
             if len(pending_chunks) >= batch_size:
                 indexed_chunks += _flush_chunk_batch(
@@ -137,6 +160,10 @@ def index_pdf_file_batched(
                 )
                 pending_chunks.clear()
 
+        if not pending_chunks and indexed_chunks == 0:
+            raise NoExtractableTextError(
+                "No machine-readable text found. Route this document to OCR before indexing."
+            )
         if pending_chunks:
             indexed_chunks += _flush_chunk_batch(
                 organization_id=organization_id,

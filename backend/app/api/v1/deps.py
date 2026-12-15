@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from fastapi import Depends, Request
@@ -9,6 +9,8 @@ from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
 from app.db.base import set_organization_context
+from app.document_processing.ocr import build_trocr_recognizer
+from app.rag.embeddings import build_e5_embedder
 from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
 from app.repositories.bid_repo import BidRepositoryProtocol, SqlAlchemyBidRepository
 from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
@@ -244,7 +246,35 @@ def get_object_storage(request: Request) -> ObjectStorageProtocol:
 
 
 def get_embed_fn(request: Request) -> EmbedFn | None:
-    return getattr(request.app.state, "embed_fn", None)
+    injected = getattr(request.app.state, "embed_fn", None)
+    if injected is not None:
+        return injected  # type: ignore[no-any-return]
+    settings = get_app_settings(request)
+    created = build_e5_embedder(settings.embedding_model, prefix="passage")
+    request.app.state.embed_fn = created
+    return created
+
+
+def get_query_embed_fn(request: Request) -> EmbedFn:
+    injected = getattr(request.app.state, "query_embed_fn", None)
+    if injected is not None:
+        return injected  # type: ignore[no-any-return]
+    settings = get_app_settings(request)
+    created = build_e5_embedder(settings.embedding_model, prefix="query")
+    request.app.state.query_embed_fn = created
+    return created
+
+
+def get_ocr_fn(request: Request) -> Callable[[bytes], str] | None:
+    settings = get_app_settings(request)
+    if not settings.enable_transformer_ocr:
+        return None
+    existing = getattr(request.app.state, "ocr_fn", None)
+    if existing is not None:
+        return existing  # type: ignore[no-any-return]
+    created = build_trocr_recognizer(settings.handwriting_ocr_model)
+    request.app.state.ocr_fn = created
+    return created
 
 
 def get_http_client(request: Request) -> SafeHttpClient:
