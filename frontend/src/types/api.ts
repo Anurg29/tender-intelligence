@@ -170,10 +170,22 @@ export interface RagCitation {
   score: number;
 }
 
+export interface ComplianceRule {
+  rule_code: string;
+  title: string;
+  applies: boolean;
+  explanation: string;
+}
+
 export interface RagQueryResponse {
   status: "answered" | "insufficient_evidence";
   answer: string;
   citations: RagCitation[];
+  summary_points?: string[];
+  compliance_rules?: ComplianceRule[];
+  warnings?: string[];
+  provider_used?: string;
+  guardrail_flags?: string[];
 }
 
 export interface ChecklistItem {

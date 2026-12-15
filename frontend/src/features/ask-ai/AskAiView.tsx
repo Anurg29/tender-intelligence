@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { BookOpenCheck, Send, Sparkles } from "lucide-react";
+import { AlertTriangle, BookOpenCheck, Scale, Send, ShieldAlert, Sparkles } from "lucide-react";
 import { apiClient } from "../../lib/api-client";
 import type { RagQueryResponse, Tender } from "../../types/api";
 
@@ -11,8 +11,8 @@ interface Props {
 
 const SAMPLE_QUESTIONS = [
   "What is the minimum average annual turnover required?",
-  "What is the EMD amount and is MSME exemption allowed?",
-  "List the mandatory documents required for bid submission.",
+  "What is the EMD amount and does MSME Udyam exemption apply?",
+  "List the mandatory documents and blacklisting undertaking rules.",
 ];
 
 export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props) {
@@ -48,9 +48,12 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>Ask AI About Any Tender</h1>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
+          Ask AI Procurement &amp; Compliance Agent
+        </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
-          Hybrid <span className="mono">pgvector</span> + Full-Text Search with fail-closed page
+          Guarded <span className="mono">Groq / Gemini / Extractive</span> synthesis with Indian
+          Public Procurement rules (<span className="mono">GFR 2017</span>) &amp; fail-closed
           citations.
         </p>
       </div>
@@ -58,10 +61,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
       <div className="card" style={{ display: "grid", gap: 14 }}>
         <label className="field">
           Scope to Tender Document (optional)
-          <select
-            value={selectedTenderId}
-            onChange={(e) => onSelectTenderId(e.target.value)}
-          >
+          <select value={selectedTenderId} onChange={(e) => onSelectTenderId(e.target.value)}>
             <option value="">All Organization Tenders</option>
             {tenders.map((t) => (
               <option key={t.id} value={t.id}>
@@ -89,7 +89,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask anything about this tender..."
+            placeholder="Ask anything about eligibility, turnover, EMD law, or required docs..."
             style={{
               flex: 1,
               border: "1px solid #cbd5e1",
@@ -98,7 +98,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
             }}
           />
           <button className="btn btn-primary" disabled={busy} type="submit">
-            <Send size={15} /> {busy ? "Searching..." : "Ask AI"}
+            <Send size={15} /> {busy ? "Analyzing..." : "Ask Agent"}
           </button>
         </form>
       </div>
@@ -107,24 +107,123 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
 
       {result && (
         <div className="split-dashboard">
-          <div className="card" style={{ background: "#f5f3ff", borderColor: "#c4b5fd" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-              <BookOpenCheck size={18} color="#4f46e5" />
-              <strong>AI Compliance Answer</strong>
-              <span
-                className={`pill ${
-                  result.status === "answered" ? "pill-emerald" : "pill-amber"
-                }`}
+          <div style={{ display: "grid", gap: 16 }}>
+            <div className="card" style={{ background: "#f5f3ff", borderColor: "#c4b5fd" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flexWrap: "wrap",
+                  marginBottom: 10,
+                }}
               >
-                {result.status}
-              </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <BookOpenCheck size={18} color="#4f46e5" />
+                  <strong>Structured Agent Answer</strong>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <span
+                    className={`pill ${
+                      result.status === "answered" ? "pill-emerald" : "pill-amber"
+                    }`}
+                  >
+                    {result.status}
+                  </span>
+                  {result.provider_used && (
+                    <span className="pill pill-slate mono">{result.provider_used}</span>
+                  )}
+                </div>
+              </div>
+
+              <p style={{ margin: "0 0 12px", lineHeight: 1.65, fontSize: 15 }}>{result.answer}</p>
+
+              {result.summary_points && result.summary_points.length > 0 && (
+                <div
+                  style={{
+                    background: "rgba(255,255,255,0.75)",
+                    borderRadius: 10,
+                    padding: 12,
+                    border: "1px solid #ddd6fe",
+                  }}
+                >
+                  <strong style={{ fontSize: 12, color: "#4338ca", display: "block", marginBottom: 6 }}>
+                    KEY TAKEAWAYS FROM DOCUMENT
+                  </strong>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "grid", gap: 4 }}>
+                    {result.summary_points.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {result.guardrail_flags && result.guardrail_flags.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    color: "#b45309",
+                  }}
+                >
+                  <ShieldAlert size={14} /> Guardrails active:{" "}
+                  <span className="mono">{result.guardrail_flags.join(", ")}</span>
+                </div>
+              )}
             </div>
-            <p style={{ margin: 0, lineHeight: 1.65, fontSize: 15 }}>{result.answer}</p>
+
+            {result.compliance_rules && result.compliance_rules.length > 0 && (
+              <div className="card">
+                <strong
+                  style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}
+                >
+                  <Scale size={16} color="#1e40af" /> Applicable Procurement Laws &amp; Rules
+                </strong>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {result.compliance_rules.map((rule) => (
+                    <div
+                      key={rule.rule_code}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        background: "#eff6ff",
+                        border: "1px solid #bfdbfe",
+                      }}
+                    >
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                        <span className="pill pill-blue mono">{rule.rule_code}</span>
+                        <strong style={{ fontSize: 13 }}>{rule.title}</strong>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 12.5, color: "#334155", lineHeight: 1.5 }}>
+                        {rule.explanation}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {result.warnings && result.warnings.length > 0 && (
+              <div className="card" style={{ background: "#fffbeb", borderColor: "#fde68a" }}>
+                <strong style={{ display: "flex", alignItems: "center", gap: 6, color: "#92400e" }}>
+                  <AlertTriangle size={16} /> Compliance Warnings
+                </strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13, color: "#78350f" }}>
+                  {result.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           <div className="card">
             <strong style={{ display: "block", marginBottom: 10 }}>
-              Source References ({result.citations.length})
+              Verified Page Citations ({result.citations.length})
             </strong>
             <div style={{ display: "grid", gap: 10 }}>
               {result.citations.map((cit, i) => (
@@ -146,7 +245,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
               ))}
               {!result.citations.length && (
                 <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
-                  No matching document chunks found. Upload a tender PDF first.
+                  No verified citations matched this query. Upload a tender PDF or rephrase.
                 </p>
               )}
             </div>

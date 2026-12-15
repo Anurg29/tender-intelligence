@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(default=30, ge=1, le=90)
     redis_url: str = Field(default="redis://localhost:6379/0")
 
+    llm_provider: Literal["auto", "groq", "gemini", "extractive"] = "auto"
+    groq_api_key: str = Field(default="")
+    groq_model: str = Field(default="llama-3.3-70b-versatile")
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-2.5-flash")
     embedding_model: str = Field(default="intfloat/multilingual-e5-base")
