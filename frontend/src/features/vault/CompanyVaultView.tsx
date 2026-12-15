@@ -1,27 +1,40 @@
 import { FormEvent, useState } from "react";
-import { Building2, Plus, Trash2, UserCheck } from "lucide-react";
+import { Building2, ChevronDown, Globe, Plus, Trash2, UserCheck } from "lucide-react";
 import { apiClient } from "../../lib/api-client";
+import { WebsitesSyncView } from "../websites/WebsitesSyncView";
 import type {
   CategoryMaster,
   Organization,
   OrganizationTier,
   PastProjectItem,
   User,
+  WebsiteLink,
 } from "../../types/api";
 
 interface Props {
   user: User;
   org: Organization;
   categories: CategoryMaster[];
+  websites: WebsiteLink[];
+  onRefreshWebsites: () => Promise<void>;
   onUserSaved: (user: User) => void;
   onOrgSaved: (org: Organization) => void;
 }
 
-export function CompanyVaultView({ user, org, categories, onUserSaved, onOrgSaved }: Props) {
+export function CompanyVaultView({
+  user,
+  org,
+  categories,
+  websites,
+  onRefreshWebsites,
+  onUserSaved,
+  onOrgSaved,
+}: Props) {
   const [userForm, setUserForm] = useState<User>(user);
   const [orgForm, setOrgForm] = useState<Organization>(org);
   const [savingUser, setSavingUser] = useState(false);
   const [savingOrg, setSavingOrg] = useState(false);
+  const [showAdminSync, setShowAdminSync] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
@@ -407,6 +420,38 @@ export function CompanyVaultView({ user, org, categories, onUserSaved, onOrgSave
           </button>
         </div>
       </form>
+
+      <div className="card" style={{ display: "grid", gap: 14 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div>
+            <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15 }}>
+              <Globe size={16} color="#475569" /> System Admin: Background 4-Hr Portal URL Sync
+            </strong>
+            <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 2 }}>
+              Optional developer/admin monitor for automated portal polling ({websites.length}{" "}
+              configured URLs). Bidders do not need to enter URLs here.
+            </div>
+          </div>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() => setShowAdminSync((v) => !v)}
+          >
+            <ChevronDown size={15} /> {showAdminSync ? "Hide Admin Sync" : "Manage Portal URLs"}
+          </button>
+        </div>
+        {showAdminSync && (
+          <WebsitesSyncView websites={websites} onRefresh={onRefreshWebsites} />
+        )}
+      </div>
     </div>
   );
 }

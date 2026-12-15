@@ -99,6 +99,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export interface TenderQueryParams {
   category?: string;
+  portal_slug?: string;
   location_state?: string;
   msme_exempt?: boolean;
   max_emd?: number;
@@ -170,6 +171,15 @@ export const apiClient = {
   getSuggestions: () => request<{ items: TenderSuggestion[] }>("/tenders/suggestions"),
   getEligibility: (tenderId: string) =>
     request<TenderEligibility>(`/tenders/${tenderId}/eligibility`),
+  getTenderRequirements: (tenderId: string) =>
+    request<{ tender_id: string; items: import("../types/api").ExtractedRequirement[] }>(
+      `/tenders/${tenderId}/requirements`,
+    ),
+  syncLivePortals: () =>
+    request<{ crawled_portals: number; feed_count: number; created: number; updated: number }>(
+      "/tenders/sync-live-portals",
+      { method: "POST" },
+    ),
   recordActivity: (tenderId: string, action: "viewed" | "saved" | "dismissed") =>
     request<{ status: string }>(`/tenders/${tenderId}/activity`, {
       method: "POST",
@@ -184,6 +194,19 @@ export const apiClient = {
     fd.append("tender_id", tenderId);
     fd.append("file", file);
     return request<DocumentUploadResult>("/documents/upload", { method: "POST", body: fd });
+  },
+  analyzeUploadPdf: (
+    file: File,
+    opts?: { customTitle?: string; organizationTier?: OrganizationTier },
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (opts?.customTitle?.trim()) fd.append("custom_title", opts.customTitle.trim());
+    if (opts?.organizationTier) fd.append("organization_tier", opts.organizationTier);
+    return request<import("../types/api").AnalyzeUploadResult>("/documents/analyze-upload", {
+      method: "POST",
+      body: fd,
+    });
   },
   downloadDocumentBlob: async (docId: string): Promise<Blob> => {
     const res = await rawFetch(`/documents/${docId}/download`);

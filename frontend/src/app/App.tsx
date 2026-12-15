@@ -4,8 +4,8 @@ import {
   Bell,
   FileCheck2,
   FileSearch,
+  FileUp,
   Gavel,
-  Globe,
   LayoutDashboard,
   LogOut,
   Search,
@@ -17,15 +17,16 @@ import { AnalyticsView, AlertsView } from "../features/analytics/AnalyticsAlerts
 import { AskAiView } from "../features/ask-ai/AskAiView";
 import { AuthPage } from "../features/auth/AuthPage";
 import { DashboardView } from "../features/dashboard/DashboardView";
+import { UploadAnalyzeView } from "../features/documents/UploadAnalyzeView";
 import { LandingPage } from "../features/landing/LandingPage";
 import { TenderDetailView } from "../features/tenders/TenderDetailView";
 import { TendersDiscoveryView } from "../features/tenders/TendersDiscoveryView";
 import { CompanyVaultView } from "../features/vault/CompanyVaultView";
-import { WebsitesSyncView } from "../features/websites/WebsitesSyncView";
 import { apiClient, sessionStore, type StoredSession, type TenderQueryParams } from "../lib/api-client";
 import { formatTierLabel } from "../lib/formatters";
 import type {
   AlertItem,
+  AnalyzeUploadResult,
   BidPacket,
   CategoryMaster,
   Organization,
@@ -40,10 +41,10 @@ import type {
 type WorkspaceView =
   | "dashboard"
   | "tenders"
+  | "upload"
   | "detail"
   | "ask-ai"
   | "bid-builder"
-  | "websites"
   | "alerts"
   | "analytics"
   | "settings";
@@ -65,6 +66,7 @@ export function App() {
   const [filters, setFilters] = useState<TenderQueryParams>({ limit: 20 });
   const [suggestions, setSuggestions] = useState<TenderSuggestion[]>([]);
   const [selectedTender, setSelectedTender] = useState<Tender | null>(null);
+  const [latestAnalysis, setLatestAnalysis] = useState<AnalyzeUploadResult | null>(null);
   const [eligibility, setEligibility] = useState<TenderEligibility | null>(null);
   const [bidPacket, setBidPacket] = useState<BidPacket | null>(null);
   const [websites, setWebsites] = useState<WebsiteLink[]>([]);
@@ -74,7 +76,7 @@ export function App() {
   const loadWorkspace = useCallback(async () => {
     if (!sessionStore.get()) return;
     try {
-      const [u, o, cats, sum, tList, sug, webList, alList] = await Promise.all([
+      let [u, o, cats, sum, tList, sug, webList, alList] = await Promise.all([
         apiClient.me(),
         apiClient.getOrg(),
         apiClient.listCategories(),
@@ -84,6 +86,15 @@ export function App() {
         apiClient.listWebsites(),
         apiClient.listAlerts(),
       ]);
+      if (tList.items.length === 0) {
+        await apiClient.syncLivePortals().catch(() => null);
+        [sum, tList, sug, alList] = await Promise.all([
+          apiClient.getSummary(),
+          apiClient.listTenders({ limit: 20 }),
+          apiClient.getSuggestions(),
+          apiClient.listAlerts(),
+        ]);
+      }
       setUser(u);
       setOrg(o);
       setCategories(cats);
@@ -196,10 +207,10 @@ export function App() {
     badge?: number;
   }> = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "tenders", label: "My Tenders", icon: FileSearch },
+    { id: "tenders", label: "Browse Tenders", icon: FileSearch },
+    { id: "upload", label: "Analyze PDF", icon: FileUp },
     { id: "ask-ai", label: "Ask AI", icon: Sparkles },
     { id: "bid-builder", label: "Bid Builder", icon: FileCheck2 },
-    { id: "websites", label: "4-Hr URL Sync", icon: Globe },
     { id: "alerts", label: "Alerts", icon: Bell, badge: alerts.length || undefined },
     { id: "analytics", label: "Analytics", icon: BarChart3 },
     { id: "settings", label: "Company Vault", icon: Settings },
@@ -323,9 +334,26 @@ export function App() {
               onFiltersChange={applyFilters}
               onLoadMore={loadMoreTenders}
               onOpenDetail={(t) => openTenderDetail(t, "overview")}
-              onTenderCreated={(created) => {
-                setTenders((prev) => [created, ...prev.filter((x) => x.id !== created.id)]);
-                openTenderDetail(created, "overview");
+              onOpenUpload={() => setView("upload")}
+              onLiveFeedSynced={loadWorkspace}
+            />
+          )}
+
+          {view === "upload" && (
+            <UploadAnalyzeView
+              defaultTier={org?.organization_tier}
+              onAnalyzed={async (result) => {
+                setLatestAnalysis(result);
+                setTenders((prev) => [
+                  result.tender,
+                  ...prev.filter((x) => x.id !== result.tender.id),
+                ]);
+                setSelectedTender(result.tender);
+                setEligibility(result.eligibility);
+                setBidPacket(result.bid_packet);
+                setDetailTab("requirements");
+                setView("detail");
+                void apiClient.getSummary().then(setSummary).catch(() => undefined);
               }}
             />
           )}
@@ -335,6 +363,7 @@ export function App() {
               tender={selectedTender}
               org={org}
               initialTab={detailTab}
+              initialAnalysis={latestAnalysis}
               onBack={() => setView("tenders")}
               onOpenVault={() => setView("settings")}
             />
@@ -344,10 +373,11 @@ export function App() {
             <div className="card">
               <h2 style={{ marginTop: 0 }}>Select a Tender for Bid Packet Generation</h2>
               <p style={{ color: "#64748b" }}>
-                Open or import any tender first, then click <strong>Requirements &amp; Bid Maker</strong>.
+                Browse live tenders or upload a tender PDF first, then click{" "}
+                <strong>Requirements &amp; Bid Maker</strong>.
               </p>
               <button className="btn btn-primary" type="button" onClick={() => setView("tenders")}>
-                Go to My Tenders →
+                Browse Live Tenders →
               </button>
             </div>
           )}
@@ -359,16 +389,6 @@ export function App() {
               onSelectTenderId={(id) =>
                 setSelectedTender(tenders.find((t) => t.id === id) ?? null)
               }
-            />
-          )}
-
-          {view === "websites" && (
-            <WebsitesSyncView
-              websites={websites}
-              onRefresh={async () => {
-                setWebsites(await apiClient.listWebsites());
-                setAlerts((await apiClient.listAlerts()).items);
-              }}
             />
           )}
 
@@ -389,6 +409,11 @@ export function App() {
               user={user}
               org={org}
               categories={categories}
+              websites={websites}
+              onRefreshWebsites={async () => {
+                setWebsites(await apiClient.listWebsites());
+                setAlerts((await apiClient.listAlerts()).items);
+              }}
               onUserSaved={setUser}
               onOrgSaved={setOrg}
             />

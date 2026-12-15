@@ -113,6 +113,13 @@ class CategorySummaryOut(BaseModel):
     msme_exempt_count: int
 
 
+class BudgetBracketSummaryOut(BaseModel):
+    bracket_key: str
+    label: str
+    total: int
+    msme_exempt_count: int
+
+
 class TenderSummaryOut(BaseModel):
     """Aggregated reporting metrics across an organization's tenders."""
 
@@ -126,6 +133,20 @@ class TenderSummaryOut(BaseModel):
     latest_crawled_at: datetime | None = None
     by_portal: list[PortalSummaryOut] = Field(default_factory=list)
     by_category: list[CategorySummaryOut] = Field(default_factory=list)
+    by_budget_bracket: list[BudgetBracketSummaryOut] = Field(default_factory=list)
+
+
+class TenderRequirementItemOut(BaseModel):
+    category: str
+    title: str
+    detail: str
+    page_number: int
+    severity: Literal["mandatory", "advisory", "risk"]
+
+
+class TenderRequirementsListOut(BaseModel):
+    tender_id: UUID
+    items: list[TenderRequirementItemOut] = Field(default_factory=list)
 
 
 class TenderActivityCreate(BaseModel):

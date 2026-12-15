@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Award,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   FileUp,
+  Scale,
   Send,
   ShieldCheck,
   Sparkles,
@@ -14,8 +16,10 @@ import {
 import { apiClient } from "../../lib/api-client";
 import { formatCategoryLabel, formatInrCompact, formatShortDate } from "../../lib/formatters";
 import type {
+  AnalyzeUploadResult,
   BidPacket,
   DocumentRecord,
+  ExtractedRequirement,
   Organization,
   OrganizationTier,
   RagQueryResponse,
@@ -27,6 +31,7 @@ interface Props {
   tender: Tender;
   org: Organization | null;
   initialTab?: string;
+  initialAnalysis?: AnalyzeUploadResult | null;
   onBack: () => void;
   onOpenVault: () => void;
 }
@@ -37,13 +42,24 @@ export function TenderDetailView({
   tender,
   org,
   initialTab = "overview",
+  initialAnalysis = null,
   onBack,
   onOpenVault,
 }: Props) {
   const [tab, setTab] = useState<DetailTab>((initialTab as DetailTab) || "overview");
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
-  const [eligibility, setEligibility] = useState<TenderEligibility | null>(null);
-  const [packet, setPacket] = useState<BidPacket | null>(null);
+  const [eligibility, setEligibility] = useState<TenderEligibility | null>(
+    initialAnalysis?.tender.id === tender.id ? initialAnalysis.eligibility : null,
+  );
+  const [packet, setPacket] = useState<BidPacket | null>(
+    initialAnalysis?.tender.id === tender.id ? initialAnalysis.bid_packet : null,
+  );
+  const [requirements, setRequirements] = useState<ExtractedRequirement[]>(
+    initialAnalysis?.tender.id === tender.id ? initialAnalysis.extracted_requirements : [],
+  );
+  const [aiBrief, setAiBrief] = useState<RagQueryResponse | null>(
+    initialAnalysis?.tender.id === tender.id ? (initialAnalysis.ai_brief ?? null) : null,
+  );
   const [tierOverride, setTierOverride] = useState<OrganizationTier>(
     org?.organization_tier ?? "msme",
   );
@@ -54,24 +70,35 @@ export function TenderDetailView({
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [ragRes, setRagRes] = useState<RagQueryResponse | null>(null);
-  const [banner, setBanner] = useState("");
+  const [banner, setBanner] = useState(
+    initialAnalysis?.tender.id === tender.id
+      ? `PDF analyzed (${initialAnalysis.pages_parsed} pages, ${initialAnalysis.chunks_indexed} chunks indexed, ${initialAnalysis.eligibility.overall_score}% match).`
+      : "",
+  );
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    setBanner("");
     setErr("");
+    if (initialAnalysis?.tender.id !== tender.id) {
+      setBanner("");
+      setAiBrief(null);
+    }
     Promise.all([
       apiClient.listDocuments(tender.id),
       apiClient.getEligibility(tender.id),
       apiClient.getBid(tender.id).catch(() => null),
+      apiClient.getTenderRequirements(tender.id).catch(() => ({ tender_id: tender.id, items: [] })),
     ])
-      .then(([d, el, b]) => {
+      .then(([d, el, b, reqs]) => {
         setDocs(d);
         setEligibility(el);
         setPacket(b);
+        if (reqs.items.length > 0 || initialAnalysis?.tender.id !== tender.id) {
+          setRequirements(reqs.items);
+        }
       })
       .catch((e) => setErr(e instanceof Error ? e.message : "Failed to load tender data"));
-  }, [tender.id]);
+  }, [tender.id, initialAnalysis]);
 
   async function handlePdfUpload(file: File | null) {
     if (!file) return;
@@ -206,15 +233,19 @@ export function TenderDetailView({
           >
             Save Tender
           </button>
-          <a
-            href={tender.tender_url}
-            target="_blank"
-            rel="noreferrer"
-            className="btn btn-secondary"
-            style={{ textDecoration: "none" }}
-          >
-            Source Link <ExternalLink size={14} />
-          </a>
+          {!tender.tender_url.startsWith("https://uploaded.tender-intel.local") ? (
+            <a
+              href={tender.tender_url}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-secondary"
+              style={{ textDecoration: "none" }}
+            >
+              Portal Notice <ExternalLink size={14} />
+            </a>
+          ) : (
+            <span className="pill pill-slate">Uploaded PDF Document</span>
+          )}
         </div>
       </div>
 
@@ -270,21 +301,46 @@ export function TenderDetailView({
               </div>
             </div>
 
-            <div className="card" style={{ background: "#f8fafc" }}>
-              <h3 style={{ margin: "0 0 10px" }}>Next Action Workflow</h3>
-              <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 8 }}>
-                <li>
-                  Upload the tender RFP PDF under <strong>Documents</strong> (stored in Object
-                  Storage &amp; indexed to <span className="mono">pgvector</span>).
-                </li>
-                <li>
-                  Run <strong>Eligibility Check</strong> against your MSME or Enterprise Vault.
-                </li>
-                <li>
-                  Click <strong>Requirements &amp; Bid Maker</strong> to auto-extract mandatory
-                  documents and export a ready <strong>PDF / Word DOCX</strong> submission packet.
-                </li>
-              </ol>
+            <div style={{ display: "grid", gap: 14 }}>
+              <div className="card" style={{ background: "#f8fafc" }}>
+                <h3 style={{ margin: "0 0 10px" }}>Next Action Workflow</h3>
+                <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 8 }}>
+                  <li>
+                    Upload the tender RFP PDF under <strong>Documents</strong> (stored in Object
+                    Storage &amp; indexed to <span className="mono">pgvector</span>).
+                  </li>
+                  <li>
+                    Run <strong>Eligibility Check</strong> against your MSME or Enterprise Vault.
+                  </li>
+                  <li>
+                    Click <strong>Requirements &amp; Bid Maker</strong> to review extracted clauses
+                    and export a ready <strong>PDF / Word DOCX</strong> submission packet.
+                  </li>
+                </ol>
+              </div>
+
+              {aiBrief && (
+                <div className="card" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                    <Sparkles size={15} color="#1e40af" />
+                    <strong style={{ fontSize: 14, color: "#1e40af" }}>
+                      AI Document Brief ({aiBrief.provider_used || "grounded"})
+                    </strong>
+                  </div>
+                  <p style={{ margin: "0 0 8px", fontSize: 13, lineHeight: 1.5, color: "#0f172a" }}>
+                    {aiBrief.answer}
+                  </p>
+                  {aiBrief.compliance_rules && aiBrief.compliance_rules.length > 0 && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {aiBrief.compliance_rules.map((r) => (
+                        <span key={r.rule_code} className="pill pill-blue">
+                          <Scale size={12} /> {r.rule_code}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -363,6 +419,65 @@ export function TenderDetailView({
                 placeholder="Optional delivery timeline or technical compliance note..."
               />
             </label>
+
+            {requirements.length > 0 && (
+              <div className="card" style={{ background: "#f8fafc", display: "grid", gap: 10 }}>
+                <strong style={{ fontSize: 15, color: "#0f1e3e" }}>
+                  Extracted PDF Clause Requirements &amp; Risk Signals ({requirements.length})
+                </strong>
+                <div style={{ display: "grid", gap: 8 }}>
+                  {requirements.map((req, idx) => (
+                    <div
+                      key={`${req.title}-${idx}`}
+                      style={{
+                        background: "#fff",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: 10,
+                        padding: 12,
+                        display: "grid",
+                        gap: 4,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <strong style={{ fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
+                          {req.severity === "risk" ? (
+                            <AlertTriangle size={14} color="#dc2626" />
+                          ) : (
+                            <CheckCircle2 size={14} color="#16a34a" />
+                          )}
+                          {req.title}
+                        </strong>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <span
+                            className={`pill ${
+                              req.severity === "risk"
+                                ? "pill-red"
+                                : req.severity === "mandatory"
+                                  ? "pill-blue"
+                                  : "pill-slate"
+                            }`}
+                          >
+                            {req.severity.toUpperCase()}
+                          </span>
+                          <span className="pill pill-slate mono">Page {req.page_number}</span>
+                        </div>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 12.5, color: "#475569", lineHeight: 1.45 }}>
+                        {req.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {packet ? (
               <div style={{ display: "grid", gap: 16 }}>

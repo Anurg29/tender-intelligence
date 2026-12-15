@@ -36,8 +36,8 @@ const PILLARS = [
   },
   {
     icon: BellRing,
-    title: "4-Hr Corrigendum Sync",
-    desc: "Auto-poll saved tender links every 4 hours & swap stale index clauses.",
+    title: "Live Portal & Corrigendum Sync",
+    desc: "Aggregated GeM, CPPP & State tenders with instant amendment & deadline alerts.",
   },
 ];
 

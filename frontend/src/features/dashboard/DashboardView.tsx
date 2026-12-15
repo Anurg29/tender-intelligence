@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FileCheck2,
   FileText,
+  FileUp,
   Search,
   Send,
   ShieldCheck,
@@ -33,7 +34,7 @@ interface Props {
   bidPacket: BidPacket | null;
   onSelectTender: (tender: Tender) => void;
   onOpenTenderDetail: (tender: Tender, tab?: string) => void;
-  onNavigate: (view: "tenders" | "ask-ai" | "bid-builder" | "settings") => void;
+  onNavigate: (view: "tenders" | "upload" | "ask-ai" | "bid-builder" | "settings") => void;
 }
 
 export function DashboardView({
@@ -86,18 +87,21 @@ export function DashboardView({
             Get grounded eligibility, checklists &amp; bid packets from any RFP — in seconds.
           </p>
         </div>
-        <div className="hero-steps">
-          <div className="hero-step">
-            <Search size={16} color="#1e40af" /> Find Tenders
-          </div>
-          <span style={{ color: "#64748b" }}>→</span>
-          <div className="hero-step">
-            <BrainCircuit size={16} color="#4f46e5" /> Analyze Documents
-          </div>
-          <span style={{ color: "#64748b" }}>→</span>
-          <div className="hero-step">
-            <ShieldCheck size={16} color="#16a34a" /> Check Eligibility
-          </div>
+        <div className="hero-steps" style={{ gap: 10, flexWrap: "wrap" }}>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() => onNavigate("tenders")}
+          >
+            <Search size={15} color="#1e40af" /> Search Tenders
+          </button>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => onNavigate("upload")}
+          >
+            <FileUp size={15} /> Upload Tender PDF &amp; Analyze
+          </button>
         </div>
       </div>
 
@@ -318,14 +322,19 @@ export function DashboardView({
             </div>
           ) : (
             <div className="card">
-              <h3 style={{ marginTop: 0 }}>No tenders ingested yet</h3>
+              <h3 style={{ marginTop: 0 }}>Ready to discover or analyze a tender?</h3>
               <p style={{ color: "#64748b", fontSize: 14 }}>
-                Add your first tender or website URL to unlock AI Q&amp;A, Eligibility Matching, and
-                PDF/DOCX Bid Packet generation.
+                Browse live portal tenders across categories or drop any Tender NIT / RFP PDF for
+                instant requirement extraction, eligibility scoring, and Bid Packet generation.
               </p>
-              <button className="btn btn-primary" type="button" onClick={() => onNavigate("tenders")}>
-                Add First Tender →
-              </button>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button className="btn btn-primary" type="button" onClick={() => onNavigate("upload")}>
+                  <FileUp size={15} /> Upload &amp; Analyze PDF →
+                </button>
+                <button className="btn btn-secondary" type="button" onClick={() => onNavigate("tenders")}>
+                  <Search size={15} /> Browse Live Tenders
+                </button>
+              </div>
             </div>
           )}
 
@@ -352,7 +361,7 @@ export function DashboardView({
               </button>
             </div>
             <div style={{ display: "grid", gap: 10 }}>
-              {(suggestions.length ? suggestions.slice(0, 3) : tenders.slice(0, 3).map((t) => ({ tender: t, match_score: 0, reason: formatCategoryLabel(t.category) }))).map(
+              {(suggestions.length ? suggestions.slice(0, 3) : tenders.slice(0, 3).map((t) => ({ tender: t, score: 0, reason: formatCategoryLabel(t.category) }))).map(
                 ({ tender, reason }) => (
                   <div
                     key={tender.id}

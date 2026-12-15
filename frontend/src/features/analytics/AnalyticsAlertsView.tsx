@@ -1,4 +1,4 @@
-import { BarChart3, BellRing, CalendarClock } from "lucide-react";
+import { BarChart3, BellRing, CalendarClock, IndianRupee } from "lucide-react";
 import { formatCategoryLabel, formatShortDate } from "../../lib/formatters";
 import type { AlertItem, TenderSummary } from "../../types/api";
 
@@ -8,16 +8,52 @@ interface AnalyticsProps {
 
 export function AnalyticsView({ summary }: AnalyticsProps) {
   const maxCat = Math.max(1, ...(summary?.by_category.map((c) => c.total) ?? [1]));
+  const maxBracket = Math.max(
+    1,
+    ...(summary?.by_budget_bracket?.map((b) => b.total) ?? [1]),
+  );
+  const msmeShare =
+    summary && summary.total_tenders > 0
+      ? Math.round((summary.msme_exempt_count / summary.total_tenders) * 100)
+      : 0;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
         <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
-          Procurement Sector Analytics
+          Procurement Sector &amp; Value Intelligence
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
-          Live SQL aggregates from <span className="mono">GET /api/v1/tenders/summary</span>.
+          Live SQL aggregates across sector distribution, estimated budget brackets, MSME EMD
+          waivers, and portal sources.
         </p>
+      </div>
+
+      <div className="kpi-grid">
+        <div className="card" style={{ padding: 14 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>Active Open Tenders</div>
+          <strong className="mono" style={{ fontSize: 22 }}>
+            {summary?.open_count ?? 0} / {summary?.total_tenders ?? 0}
+          </strong>
+        </div>
+        <div className="card" style={{ padding: 14 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>MSME EMD Waiver Share</div>
+          <strong className="mono" style={{ fontSize: 22, color: "#15803d" }}>
+            {msmeShare}% ({summary?.msme_exempt_count ?? 0})
+          </strong>
+        </div>
+        <div className="card" style={{ padding: 14 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>Closing Within 7 Days</div>
+          <strong className="mono" style={{ fontSize: 22, color: "#d97706" }}>
+            {summary?.closing_within_7_days ?? 0}
+          </strong>
+        </div>
+        <div className="card" style={{ padding: 14 }}>
+          <div style={{ fontSize: 12, color: "#64748b" }}>Tracked Portals</div>
+          <strong className="mono" style={{ fontSize: 22 }}>
+            {summary?.by_portal.length ?? 0}
+          </strong>
+        </div>
       </div>
 
       <div className="detail-grid-2">
@@ -65,30 +101,78 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
           </div>
         </div>
 
-        <div className="card">
-          <strong style={{ display: "block", marginBottom: 14 }}>Breakdown by Portal Source</strong>
-          <div style={{ display: "grid", gap: 10 }}>
-            {(summary?.by_portal ?? []).map((p) => (
-              <div
-                key={p.portal_slug}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: 12,
-                  borderRadius: 10,
-                  background: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                }}
-              >
-                <strong>{p.portal_slug}</strong>
-                <span className="mono" style={{ fontSize: 13 }}>
-                  {p.open_count} open / {p.total} total
-                </span>
-              </div>
-            ))}
-            {!(summary?.by_portal.length ?? 0) && (
-              <p style={{ color: "#64748b", fontSize: 13 }}>No portal counts recorded yet.</p>
-            )}
+        <div style={{ display: "grid", gap: 16 }}>
+          <div className="card">
+            <strong style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+              <IndianRupee size={17} color="#15803d" /> Estimated Budget Brackets
+            </strong>
+            <div style={{ display: "grid", gap: 12 }}>
+              {(summary?.by_budget_bracket ?? []).map((b) => (
+                <div key={b.bracket_key}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 13,
+                      marginBottom: 4,
+                    }}
+                  >
+                    <span>{b.label}</span>
+                    <span className="mono" style={{ fontWeight: 600 }}>
+                      {b.total} ({b.msme_exempt_count} MSME)
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      height: 9,
+                      borderRadius: 999,
+                      background: "#f1f5f9",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.round((b.total / maxBracket) * 100)}%`,
+                        height: "100%",
+                        background: "linear-gradient(90deg, #16a34a, #0ea5e9)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+              {!(summary?.by_budget_bracket?.length ?? 0) && (
+                <p style={{ color: "#64748b", fontSize: 13 }}>
+                  Budget distribution appears once tenders are indexed.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="card">
+            <strong style={{ display: "block", marginBottom: 14 }}>Breakdown by Portal Source</strong>
+            <div style={{ display: "grid", gap: 10 }}>
+              {(summary?.by_portal ?? []).map((p) => (
+                <div
+                  key={p.portal_slug}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    padding: 12,
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <strong>{p.portal_slug}</strong>
+                  <span className="mono" style={{ fontSize: 13 }}>
+                    {p.open_count} open / {p.total} total
+                  </span>
+                </div>
+              ))}
+              {!(summary?.by_portal.length ?? 0) && (
+                <p style={{ color: "#64748b", fontSize: 13 }}>No portal counts recorded yet.</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

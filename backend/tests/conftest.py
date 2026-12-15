@@ -28,7 +28,12 @@ from app.repositories.category_repo import normalize_keywords
 from app.repositories.org_repo import apply_org_profile_updates
 from app.repositories.vector_repo import VectorChunkMatch
 from app.schemas.alerts import AlertItemOut, AlertsListOut
-from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
+from app.schemas.tender import (
+    BudgetBracketSummaryOut,
+    CategorySummaryOut,
+    PortalSummaryOut,
+    TenderSummaryOut,
+)
 from app.storage.object_store import LocalDiskObjectStorage
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -552,6 +557,39 @@ class InMemoryReportingRepository:
             )
             for cat, items in sorted(by_cat_map.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ]
+        bracket_meta = (
+            ("under_25l", "Under ₹25 Lakh (Micro/Small)"),
+            ("25l_to_1cr", "₹25 Lakh – ₹1 Cr"),
+            ("1cr_to_10cr", "₹1 Cr – ₹10 Cr"),
+            ("above_10cr", "Above ₹10 Cr"),
+            ("unspecified", "Value Unspecified"),
+        )
+        by_bracket_map: dict[str, list[TenderRecord]] = {}
+        for row in rows:
+            val = row.estimated_value_inr
+            if val is None:
+                key = "unspecified"
+            elif val < 2_500_000:
+                key = "under_25l"
+            elif val < 10_000_000:
+                key = "25l_to_1cr"
+            elif val < 100_000_000:
+                key = "1cr_to_10cr"
+            else:
+                key = "above_10cr"
+            by_bracket_map.setdefault(key, []).append(row)
+
+        by_budget_bracket = [
+            BudgetBracketSummaryOut(
+                bracket_key=key,
+                label=label,
+                total=len(by_bracket_map[key]),
+                msme_exempt_count=sum(1 for i in by_bracket_map[key] if i.is_msme_exempt),
+            )
+            for key, label in bracket_meta
+            if key in by_bracket_map
+        ]
+
         return TenderSummaryOut(
             total_tenders=len(rows),
             open_count=sum(1 for r in rows if r.status == "open"),
@@ -569,6 +607,7 @@ class InMemoryReportingRepository:
             latest_crawled_at=max((r.last_crawled_at for r in rows), default=None),
             by_portal=by_portal,
             by_category=by_category,
+            by_budget_bracket=by_budget_bracket,
         )
 
     def get_suggested_tenders(

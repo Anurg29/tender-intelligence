@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session
 
 from app.domain.models import TenderRecord
 from app.schemas.alerts import AlertItemOut, AlertsListOut
-from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
+from app.schemas.tender import (
+    BudgetBracketSummaryOut,
+    CategorySummaryOut,
+    PortalSummaryOut,
+    TenderSummaryOut,
+)
 
 
 class ReportingRepositoryProtocol(Protocol):
@@ -108,6 +113,38 @@ class SqlAlchemyReportingRepository:
             .all()
         )
 
+        budget_sql = text(
+            """
+            SELECT
+                CASE
+                    WHEN estimated_value_inr IS NULL THEN 'unspecified'
+                    WHEN estimated_value_inr < 2500000 THEN 'under_25l'
+                    WHEN estimated_value_inr < 10000000 THEN '25l_to_1cr'
+                    WHEN estimated_value_inr < 100000000 THEN '1cr_to_10cr'
+                    ELSE 'above_10cr'
+                END AS bracket_key,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE is_msme_exempt = true)::int AS msme_exempt_count
+            FROM public.tenders
+            WHERE organization_id = :organization_id
+            GROUP BY bracket_key
+            """
+        )
+        budget_rows = (
+            self._session.execute(budget_sql, {"organization_id": organization_id})
+            .mappings()
+            .all()
+        )
+        bracket_labels = {
+            "under_25l": "Under ₹25 Lakh (Micro/Small)",
+            "25l_to_1cr": "₹25 Lakh – ₹1 Cr",
+            "1cr_to_10cr": "₹1 Cr – ₹10 Cr",
+            "above_10cr": "Above ₹10 Cr",
+            "unspecified": "Value Unspecified",
+        }
+        bracket_order = ["under_25l", "25l_to_1cr", "1cr_to_10cr", "above_10cr", "unspecified"]
+        budget_by_key = {str(r["bracket_key"]): r for r in budget_rows}
+
         if not totals_row:
             return TenderSummaryOut(
                 total_tenders=0,
@@ -144,6 +181,16 @@ class SqlAlchemyReportingRepository:
                     msme_exempt_count=int(row["msme_exempt_count"]),
                 )
                 for row in category_rows
+            ],
+            by_budget_bracket=[
+                BudgetBracketSummaryOut(
+                    bracket_key=key,
+                    label=bracket_labels[key],
+                    total=int(budget_by_key[key]["total"]),
+                    msme_exempt_count=int(budget_by_key[key]["msme_exempt_count"]),
+                )
+                for key in bracket_order
+                if key in budget_by_key
             ],
         )
 

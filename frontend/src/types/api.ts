@@ -101,6 +101,13 @@ export interface TenderListOut {
   limit: number;
 }
 
+export interface BudgetBracketSummary {
+  bracket_key: string;
+  label: string;
+  total: number;
+  msme_exempt_count: number;
+}
+
 export interface TenderSummary {
   total_tenders: number;
   open_count: number;
@@ -117,11 +124,12 @@ export interface TenderSummary {
     open_count: number;
     msme_exempt_count: number;
   }>;
+  by_budget_bracket?: BudgetBracketSummary[];
 }
 
 export interface TenderSuggestion {
   tender: Tender;
-  match_score: number;
+  score: number;
   reason: string;
 }
 
@@ -154,8 +162,29 @@ export interface DocumentRecord {
   created_at: string;
 }
 
+export interface ExtractedRequirement {
+  category: string;
+  title: string;
+  detail: string;
+  page_number: number;
+  severity: "mandatory" | "advisory" | "risk";
+}
+
 export interface DocumentUploadResult {
   document: DocumentRecord;
+  pages_parsed: number;
+  chunks_indexed: number;
+  deduplicated: boolean;
+}
+
+export interface AnalyzeUploadResult {
+  tender: Tender;
+  document: DocumentRecord;
+  eligibility: TenderEligibility;
+  bid_packet: BidPacket;
+  extracted_requirements: ExtractedRequirement[];
+  compliance_rules: ComplianceRule[];
+  ai_brief?: RagQueryResponse | null;
   pages_parsed: number;
   chunks_indexed: number;
   deduplicated: boolean;
