@@ -24,6 +24,7 @@ dependencies = [
   "python-multipart>=0.0.12",
   "pymupdf>=1.24.0",
   "python-docx>=1.1.0",
+  "sentence-transformers>=3.0.0",
 ]
 
 [project.optional-dependencies]
@@ -55,7 +56,7 @@ warn_unused_configs = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["bs4.*", "docx.*", "pymupdf.*"]
+module = ["bs4.*", "docx.*", "pymupdf.*", "sentence_transformers.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

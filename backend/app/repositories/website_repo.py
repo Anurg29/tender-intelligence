@@ -256,7 +256,7 @@ class SqlAlchemyWebsiteRepository:
         )
         next_ver_num = int(max_ver or 0) + 1
 
-        # Flip old versions and old chunks to is_current = False before activating new version
+        # Flip this document's old versions and chunks before activating the new version
         self._session.execute(
             update(DocumentVersion)
             .where(DocumentVersion.document_id == doc.id, DocumentVersion.is_current.is_(True))
@@ -266,7 +266,9 @@ class SqlAlchemyWebsiteRepository:
             update(DocumentChunk)
             .where(
                 DocumentChunk.organization_id == organization_id,
-                DocumentChunk.tender_id == tender_id,
+                DocumentChunk.document_version_id.in_(
+                    select(DocumentVersion.id).where(DocumentVersion.document_id == doc.id)
+                ),
                 DocumentChunk.is_current.is_(True),
             )
             .values(is_current=False)

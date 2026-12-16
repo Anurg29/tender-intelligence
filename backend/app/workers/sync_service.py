@@ -1,7 +1,6 @@
 import hashlib
 import logging
-import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -11,35 +10,13 @@ from bs4 import BeautifulSoup
 from app.connectors.base import SafeHttpClient
 from app.domain.categorizer import classify_tender_category, extract_msme_signals
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
+from app.rag.embedder import EmbedFn, default_passage_embedder, embed_checked
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 from app.repositories.website_repo import WebsiteRepositoryProtocol
 from app.schemas.website import WebsiteSyncResultOut
 
 logger = logging.getLogger(__name__)
-
-EmbedFn = Callable[[list[str]], list[list[float]]]
-
-_EMBEDDER_CACHE: dict[str, Any] = {}
-
-
-def default_passage_embedder(model_name: str = "intfloat/multilingual-e5-base") -> EmbedFn:
-    """Lazy-load E5 embedding model for worker passage indexing."""
-    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-    if model_name not in _EMBEDDER_CACHE:
-        from sentence_transformers import SentenceTransformer
-
-        _EMBEDDER_CACHE[model_name] = SentenceTransformer(model_name)
-
-    model = _EMBEDDER_CACHE[model_name]
-
-    def _embed(texts: list[str]) -> list[list[float]]:
-        passages = [f"passage: {t}" for t in texts]
-        vectors = model.encode(passages, normalize_embeddings=True, show_progress_bar=False)
-        return [vec.tolist() for vec in vectors]
-
-    return _embed
-
 
 def _extract_pages_from_pdf(raw_bytes: bytes) -> tuple[list[tuple[int, str]], str]:
     import pymupdf
@@ -227,7 +204,7 @@ def sync_single_website(
             ]
 
         resolved_embed_fn = embed_fn or default_passage_embedder(embedding_model_name)
-        embeddings = resolved_embed_fn([c["content"] for c in chunks])
+        embeddings = embed_checked(resolved_embed_fn, [c["content"] for c in chunks])
 
         new_ver_id, chunk_count = website_repo.swap_current_document_index(
             organization_id=organization_id,

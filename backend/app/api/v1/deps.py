@@ -9,6 +9,7 @@ from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
 from app.db.base import set_organization_context
+from app.rag.embedder import EmbedFn, default_passage_embedder
 from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
 from app.repositories.bid_repo import BidRepositoryProtocol, SqlAlchemyBidRepository
 from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
@@ -32,7 +33,6 @@ from app.storage.object_store import (
     ObjectStorageProtocol,
     SupabaseObjectStorage,
 )
-from app.workers.sync_service import EmbedFn
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -243,8 +243,11 @@ def get_object_storage(request: Request) -> ObjectStorageProtocol:
     return created
 
 
-def get_embed_fn(request: Request) -> EmbedFn | None:
-    return getattr(request.app.state, "embed_fn", None)
+def get_embed_fn(request: Request) -> EmbedFn:
+    override = getattr(request.app.state, "embed_fn", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    return default_passage_embedder(get_app_settings(request).embedding_model)
 
 
 def get_http_client(request: Request) -> SafeHttpClient:

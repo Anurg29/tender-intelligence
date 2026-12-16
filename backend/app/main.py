@@ -13,6 +13,7 @@ from app.connectors.base import SafeHttpClient
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, trace_id_var
 from app.db.base import create_db_engine, create_session_factory
+from app.rag.embedder import EmbeddingError
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return response
         finally:
             trace_id_var.reset(token)
+
+    @app.exception_handler(EmbeddingError)
+    async def embedding_error_handler(_request: Request, exc: EmbeddingError) -> JSONResponse:
+        logger.error("Embedding failed; nothing was indexed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Embedding service unavailable; the document was not indexed.",
+                "trace_id": trace_id_var.get(),
+            },
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:

@@ -14,6 +14,7 @@ from app.api.v1.deps import (
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
 from app.domain.models import DocumentRecord
+from app.rag.embedder import EmbedFn
 from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
@@ -29,7 +30,6 @@ from app.workers.pdf_indexer import (
     index_pdf_file_batched,
     stream_to_temp_and_hash,
 )
-from app.workers.sync_service import EmbedFn
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -88,17 +88,30 @@ def request_signed_pdf_upload_url(
 def upload_and_index_pdf(
     tender_id: UUID = Form(...),  # noqa: B008
     file: UploadFile = File(...),  # noqa: B008
+    replaces_document_id: UUID | None = Form(default=None),  # noqa: B008
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
-    embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
 ) -> DocumentUploadResultOut:
-    """Stream PDF to disk & Object Storage, then parse and index chunks in memory-safe batches."""
+    """Stream PDF to disk & Object Storage, then parse and index chunks in memory-safe batches.
+
+    Set replaces_document_id when uploading a revised PDF so the old one leaves search.
+    """
     if not tender_repo.get_tender_with_portal(auth.organization_id, tender_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+
+    if replaces_document_id is not None and not any(
+        doc.id == replaces_document_id
+        for doc in doc_repo.list_documents(auth.organization_id, tender_id=tender_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="replaces_document_id was not found on this tender.",
+        )
 
     filename = file.filename or "tender.pdf"
     mime_type = (file.content_type or "application/pdf").lower()
@@ -127,6 +140,7 @@ def upload_and_index_pdf(
             storage_backend=storage,
             embed_fn=embed_fn,
             batch_size=settings.pdf_index_batch_size,
+            replaces_document_id=replaces_document_id,
         )
         ingestion_repo.log_activity(
             organization_id=auth.organization_id,
