@@ -49,6 +49,13 @@ class UserOut(BaseModel):
     organization_id: UUID
     email: str
     full_name: str
+    phone_number: str | None = None
+    job_title: str | None = None
+    preferred_language: str = "en"
+    notification_preferences: dict[str, bool] = Field(default_factory=dict)
+    avatar_storage_path: str | None = None
+    email_verified_at: datetime | None = None
+    mfa_enabled: bool = False
     role: str
     is_active: bool
     last_login_at: datetime | None = None
@@ -59,4 +66,17 @@ class AuthTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+    refresh_token: str
     user: UserOut
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(min_length=32, max_length=512)
+
+
+class UserProfileUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=160)
+    phone_number: str | None = Field(default=None, max_length=32)
+    job_title: str | None = Field(default=None, max_length=160)
+    preferred_language: str | None = Field(default=None, min_length=2, max_length=10)
+    notification_preferences: dict[str, bool] | None = None

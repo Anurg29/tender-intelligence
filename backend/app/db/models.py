@@ -50,6 +50,21 @@ class Organization(Base):
     signatory_designation: Mapped[str | None] = mapped_column(Text, nullable=True)
     contact_email: Mapped[str | None] = mapped_column(Text, nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered_city: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered_state: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered_postal_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registered_country: Mapped[str] = mapped_column(
+        Text, nullable=False, default="IN", server_default="IN"
+    )
+    website_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    organization_size: Mapped[str | None] = mapped_column(Text, nullable=True)
+    business_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    primary_contact_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    profile_completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     certifications: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, default=list, server_default="{}"
     )
@@ -67,6 +82,7 @@ class Organization(Base):
         back_populates="organization",
         cascade="all, delete-orphan",
         passive_deletes=True,
+        foreign_keys="User.organization_id",
     )
 
 
@@ -83,6 +99,24 @@ class User(Base):
     )
     email: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    phone_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    job_title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    preferred_language: Mapped[str] = mapped_column(
+        Text, nullable=False, default="en", server_default="en"
+    )
+    notification_preferences: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    avatar_storage_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(
         Text, nullable=False, default="admin", server_default="admin"
@@ -98,7 +132,31 @@ class User(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    organization: Mapped[Organization] = relationship(back_populates="users")
+    organization: Mapped[Organization] = relationship(
+        back_populates="users", foreign_keys=[organization_id]
+    )
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_refresh_tokens_hash"),
+        Index("idx_refresh_tokens_user_active", "user_id", "revoked_at", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class Portal(Base):

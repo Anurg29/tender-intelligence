@@ -1,10 +1,11 @@
 import hashlib
 import hmac
 import os
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
@@ -79,9 +80,20 @@ def create_access_token(
         "role": role,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=expires_seconds)).timestamp()),
+        "jti": str(uuid4()),
     }
     token = jwt.encode(payload, secret, algorithm="HS256")
     return token, expires_seconds
+
+
+def create_refresh_token() -> tuple[str, str]:
+    """Return an opaque bearer secret and its one-way SHA-256 lookup value."""
+    raw = secrets.token_urlsafe(48)
+    return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def hash_refresh_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _extract_organization_id(claims: dict[str, Any]) -> UUID:

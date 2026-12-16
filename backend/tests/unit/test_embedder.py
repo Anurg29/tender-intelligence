@@ -1,7 +1,12 @@
 import pytest
 
 from app.rag import embedder
-from app.rag.embedder import EmbeddingError, default_passage_embedder, embed_checked
+from app.rag.embedder import (
+    EmbeddingError,
+    default_passage_embedder,
+    default_query_embedder,
+    embed_checked,
+)
 
 
 def test_embed_checked_returns_valid_vectors() -> None:
@@ -34,3 +39,6 @@ def test_embedder_is_lazy_and_adds_passage_prefix(monkeypatch: pytest.MonkeyPatc
     assert loads == []
     assert len(embed(["EMD is 5 lakh"])[0]) == 768
     assert loads == ["some-model"] and seen == ["passage: EMD is 5 lakh"]
+
+    default_query_embedder("some-model")(["what is the EMD?"])
+    assert seen[-1] == "query: what is the EMD?"

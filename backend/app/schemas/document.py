@@ -1,7 +1,13 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+from app.schemas.alerts import TenderEligibilityOut
+from app.schemas.bid import BidPacketOut
+from app.schemas.rag import ComplianceRuleOut, RagQueryResponse
+from app.schemas.tender import TenderOut
 
 
 class DocumentOut(BaseModel):
@@ -20,6 +26,27 @@ class DocumentOut(BaseModel):
 
 class DocumentUploadResultOut(BaseModel):
     document: DocumentOut
+    pages_parsed: int
+    chunks_indexed: int
+    deduplicated: bool = False
+
+
+class ExtractedRequirementOut(BaseModel):
+    category: str
+    title: str
+    detail: str
+    page_number: int
+    severity: Literal["mandatory", "advisory", "risk"]
+
+
+class AnalyzeUploadResultOut(BaseModel):
+    tender: TenderOut
+    document: DocumentOut
+    eligibility: TenderEligibilityOut
+    bid_packet: BidPacketOut
+    extracted_requirements: list[ExtractedRequirementOut] = Field(default_factory=list)
+    compliance_rules: list[ComplianceRuleOut] = Field(default_factory=list)
+    ai_brief: RagQueryResponse | None = None
     pages_parsed: int
     chunks_indexed: int
     deduplicated: bool = False

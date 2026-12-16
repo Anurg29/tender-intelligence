@@ -31,6 +31,13 @@ class OrganizationRepositoryProtocol(Protocol):
         signatory_designation: str | None = None,
         contact_email: str | None = None,
         contact_phone: str | None = None,
+        registered_city: str | None = None,
+        registered_state: str | None = None,
+        registered_postal_code: str | None = None,
+        registered_country: str | None = None,
+        website_url: str | None = None,
+        organization_size: str | None = None,
+        business_description: str | None = None,
         certifications: list[str] | None = None,
         past_projects: list[dict[str, Any]] | None = None,
     ) -> OrganizationRecord: ...
@@ -54,6 +61,13 @@ def apply_org_profile_updates(
     signatory_designation: str | None = None,
     contact_email: str | None = None,
     contact_phone: str | None = None,
+    registered_city: str | None = None,
+    registered_state: str | None = None,
+    registered_postal_code: str | None = None,
+    registered_country: str | None = None,
+    website_url: str | None = None,
+    organization_size: str | None = None,
+    business_description: str | None = None,
     certifications: list[str] | None = None,
     past_projects: list[dict[str, Any]] | None = None,
 ) -> None:
@@ -88,6 +102,20 @@ def apply_org_profile_updates(
         target.contact_email = contact_email.strip() or None
     if contact_phone is not None:
         target.contact_phone = contact_phone.strip() or None
+    if registered_city is not None:
+        target.registered_city = registered_city.strip() or None
+    if registered_state is not None:
+        target.registered_state = registered_state.strip() or None
+    if registered_postal_code is not None:
+        target.registered_postal_code = registered_postal_code.strip() or None
+    if registered_country is not None:
+        target.registered_country = registered_country.strip().upper() or "IN"
+    if website_url is not None:
+        target.website_url = website_url.strip() or None
+    if organization_size is not None:
+        target.organization_size = organization_size.strip() or None
+    if business_description is not None:
+        target.business_description = business_description.strip() or None
     if certifications is not None:
         target.certifications = [c.strip() for c in certifications if c.strip()]
     if past_projects is not None:
@@ -113,6 +141,15 @@ def _orm_to_org(org: Organization) -> OrganizationRecord:
         signatory_designation=org.signatory_designation,
         contact_email=org.contact_email,
         contact_phone=org.contact_phone,
+        registered_city=org.registered_city,
+        registered_state=org.registered_state,
+        registered_postal_code=org.registered_postal_code,
+        registered_country=org.registered_country,
+        website_url=org.website_url,
+        organization_size=org.organization_size,
+        business_description=org.business_description,
+        primary_contact_user_id=org.primary_contact_user_id,
+        profile_completed_at=org.profile_completed_at,
         certifications=list(org.certifications or []),
         past_projects=list(org.past_projects or []),
         created_at=org.created_at,
@@ -151,6 +188,13 @@ class SqlAlchemyOrgRepository:
         signatory_designation: str | None = None,
         contact_email: str | None = None,
         contact_phone: str | None = None,
+        registered_city: str | None = None,
+        registered_state: str | None = None,
+        registered_postal_code: str | None = None,
+        registered_country: str | None = None,
+        website_url: str | None = None,
+        organization_size: str | None = None,
+        business_description: str | None = None,
         certifications: list[str] | None = None,
         past_projects: list[dict[str, Any]] | None = None,
     ) -> OrganizationRecord:
@@ -177,6 +221,13 @@ class SqlAlchemyOrgRepository:
             signatory_designation=signatory_designation,
             contact_email=contact_email,
             contact_phone=contact_phone,
+            registered_city=registered_city,
+            registered_state=registered_state,
+            registered_postal_code=registered_postal_code,
+            registered_country=registered_country,
+            website_url=website_url,
+            organization_size=organization_size,
+            business_description=business_description,
             certifications=certifications,
             past_projects=past_projects,
         )

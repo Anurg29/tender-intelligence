@@ -9,6 +9,8 @@ from app.domain.models import DocumentRecord
 
 
 class DocumentRepositoryProtocol(Protocol):
+    def get_document(self, organization_id: UUID, document_id: UUID) -> DocumentRecord | None: ...
+
     def get_document_by_sha(
         self, organization_id: UUID, tender_id: UUID, sha256: str
     ) -> DocumentRecord | None: ...
@@ -81,6 +83,24 @@ class SqlAlchemyDocumentRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def get_document(self, organization_id: UUID, document_id: UUID) -> DocumentRecord | None:
+        row = self._session.scalars(
+            select(Document).where(
+                Document.organization_id == organization_id,
+                Document.id == document_id,
+            )
+        ).first()
+        if not row:
+            return None
+        cnt = self._session.scalar(
+            select(func.count(DocumentChunk.id)).where(
+                DocumentChunk.organization_id == organization_id,
+                DocumentChunk.document_version_id == row.current_version_id,
+                DocumentChunk.is_current.is_(True),
+            )
+        )
+        return _orm_to_doc(row, chunk_count=int(cnt or 0))
 
     def get_document_by_sha(
         self, organization_id: UUID, tender_id: UUID, sha256: str

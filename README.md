@@ -22,6 +22,8 @@ Built as a **Modular Monolith** with **FastAPI**, **SQLAlchemy 2.0**, **Alembic*
 4. **Hybrid RAG Architecture (`pgvector` HNSW + PostgreSQL FTS + RRF)**
    - Why `document_chunks` exists: splits multi-hundred/thousand-page PDFs into overlapping ~500-char segments with exact `page_number` and `section_path` coordinates for verifiable citations.
    - Each chunk carries both a 768-dim `intfloat/multilingual-e5-base` vector (`HNSW vector_cosine_ops`) and a generated `tsvector` (`GIN`), fused via Reciprocal Rank Fusion (`hybrid_search_rrf`).
+   - `POST /api/v1/rag/query` returns tenant-authorized, current-version evidence with page/section citations. E5 query and passage prefixes are enforced separately; uploads never receive placeholder vectors.
+   - PDF chunking preserves detected clause headings and sentence boundaries. Scanned/handwritten pages fail closed unless optional transformer OCR is enabled in a dedicated worker (`pip install '.[ocr]'`).
 5. **Tender Document Checklist & Resume-Maker Bid Packet Builder (MSME → Enterprise)**
    - **Organization Company Vault (`organizations`):** Stores entity track (`organization_tier`: `msme`, `partnership`, `enterprise`), `gst_number`, `pan_number`, `udyam_number`, `annual_turnover_inr`, `certifications`, `past_projects` (completed work orders), and signatory details.
    - **Checklist Extractor:** Scans indexed `document_chunks` for required tender documents (GST, PAN, Udyam Exemption, EMD, CA Turnover, Past Work Orders, Board Resolution / Power of Attorney, ISO, Non-Blacklisting Undertaking), attaches **page citations**, and checks readiness against the Company Vault (`ready`, `exempt_msme`, `auto_generated`, or `missing`).

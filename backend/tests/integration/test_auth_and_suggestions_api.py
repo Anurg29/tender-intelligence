@@ -46,6 +46,29 @@ def test_register_login_me_and_activity_suggestions() -> None:
         user1 = reg1.json()["user"]
         assert user1["email"] == "alice@example.com"
         assert "password_hash" not in user1
+        assert reg1.json()["expires_in"] == 15 * 60
+        assert len(reg1.json()["refresh_token"]) >= 32
+
+        profile = client.patch(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {token1}"},
+            json={"phone_number": "+919999999999", "job_title": "Bid Manager"},
+        )
+        assert profile.status_code == 200
+        assert profile.json()["job_title"] == "Bid Manager"
+
+        refreshed = client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": reg1.json()["refresh_token"]},
+        )
+        assert refreshed.status_code == 200
+        assert refreshed.json()["access_token"] != token1
+        # Refresh tokens rotate; replay of an old token is rejected.
+        replay = client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": reg1.json()["refresh_token"]},
+        )
+        assert replay.status_code == 401
 
         # Duplicate email fails cleanly
         dup = client.post(

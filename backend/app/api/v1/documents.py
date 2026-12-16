@@ -1,31 +1,67 @@
+from collections.abc import Callable
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
+from app.agents.llm_provider import LlmProviderProtocol, select_llm_provider
+from app.agents.orchestrator import run_rag_agent
+from app.agents.policy_rules import match_applicable_rules
 from app.api.v1.deps import (
     get_app_settings,
+    get_bid_repo,
     get_document_repo,
     get_embed_fn,
     get_ingestion_repo,
     get_object_storage,
+    get_ocr_fn,
+    get_optional_category_repo,
+    get_org_repo,
     get_tender_repo,
 )
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
+from app.domain.bid_builder import (
+    build_bid_packet_sections,
+    extract_required_documents_from_chunks,
+)
+from app.domain.eligibility import evaluate_tender_eligibility
 from app.domain.models import DocumentRecord
+from app.domain.pdf_extractor import extract_tender_metadata_from_pdf
 from app.rag.embedder import EmbedFn
+from app.repositories.bid_repo import BidRepositoryProtocol
+from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
+from app.repositories.org_repo import OrganizationRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
+from app.repositories.vector_repo import VectorChunkMatch
+from app.schemas.alerts import EligibilityCheckOut, TenderEligibilityOut
+from app.schemas.bid import BidPacketOut, ChecklistItemOut
 from app.schemas.document import (
+    AnalyzeUploadResultOut,
     DocumentOut,
     DocumentUploadResultOut,
+    ExtractedRequirementOut,
     SignedUploadOut,
     SignedUploadRequest,
 )
+from app.schemas.rag import ComplianceRuleOut
+from app.schemas.tender import TenderOut
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 from app.workers.pdf_indexer import (
+    NoExtractableTextError,
     UploadTooLargeError,
     index_pdf_file_batched,
     stream_to_temp_and_hash,
@@ -96,6 +132,7 @@ def upload_and_index_pdf(
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
     embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
+    ocr_fn: Callable[[bytes], str] | None = Depends(get_ocr_fn),  # noqa: B008
 ) -> DocumentUploadResultOut:
     """Stream PDF to disk & Object Storage, then parse and index chunks in memory-safe batches.
 
@@ -139,6 +176,7 @@ def upload_and_index_pdf(
             doc_repo=doc_repo,
             storage_backend=storage,
             embed_fn=embed_fn,
+            ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
             replaces_document_id=replaces_document_id,
         )
@@ -168,6 +206,320 @@ def upload_and_index_pdf(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=str(exc),
         ) from exc
+    except NoExtractableTextError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+@router.post(
+    "/analyze-upload",
+    response_model=AnalyzeUploadResultOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_and_analyze_tender_pdf(
+    request: Request,
+    file: UploadFile = File(...),  # noqa: B008
+    custom_title: str | None = Form(default=None),  # noqa: B008
+    organization_tier: str | None = Form(default=None),  # noqa: B008
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    org_repo: OrganizationRepositoryProtocol = Depends(get_org_repo),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+    bid_repo: BidRepositoryProtocol = Depends(get_bid_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
+    storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+    embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
+    ocr_fn: Callable[[bytes], str] | None = Depends(get_ocr_fn),  # noqa: B008
+) -> AnalyzeUploadResultOut:
+    """Auto-create tender from uploaded PDF, index chunks, score eligibility & checklist."""
+    filename = file.filename or "tender.pdf"
+    mime_type = (file.content_type or "application/pdf").lower()
+    if "pdf" not in mime_type and not filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only PDF documents are supported for automated tender analysis.",
+        )
+
+    org = org_repo.get_organization(auth.organization_id)
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found."
+        )
+
+    tmp_path: Path | None = None
+    try:
+        tmp_path, sha256, _total = stream_to_temp_and_hash(
+            file.file,
+            max_bytes=settings.max_pdf_upload_bytes,
+            suffix=".pdf",
+        )
+        keyword_map = category_repo.get_keyword_map() if category_repo else None
+        extracted = extract_tender_metadata_from_pdf(
+            file_path=tmp_path,
+            filename=filename,
+            sha256=sha256,
+            category_keywords=keyword_map,
+        )
+        resolved_title = (
+            custom_title.strip() if custom_title and custom_title.strip() else extracted.title
+        )
+        synthetic_url = f"https://uploaded.tender-intel.local/doc/{sha256[:16]}"
+
+        tender, _created = tender_repo.upsert_tender(
+            organization_id=auth.organization_id,
+            portal_id=None,
+            created_by_user_id=auth.user_id,
+            portal_slug="uploaded-pdf",
+            category=extracted.category,
+            location_state=extracted.location_state,
+            location_city=None,
+            estimated_value_inr=extracted.estimated_value_inr,
+            emd_amount_inr=extracted.emd_amount_inr,
+            is_msme_exempt=extracted.is_msme_exempt,
+            title=resolved_title,
+            issuing_authority=extracted.issuing_authority,
+            reference_number=extracted.reference_number,
+            tender_url=synthetic_url,
+            published_at=None,
+            deadline_at=extracted.deadline_at,
+            status="open",
+            extra_data={
+                "source": "pdf_upload",
+                "filename": filename,
+                "sha256": sha256,
+            },
+        )
+
+        doc_rec, pages_parsed, chunks_indexed, dedup = index_pdf_file_batched(
+            organization_id=auth.organization_id,
+            tender_id=tender.id,
+            user_id=auth.user_id,
+            filename=filename,
+            mime_type="application/pdf",
+            file_path=tmp_path,
+            sha256=sha256,
+            doc_repo=doc_repo,
+            storage_backend=storage,
+            embed_fn=embed_fn,
+            ocr_fn=ocr_fn,
+            batch_size=settings.pdf_index_batch_size,
+        )
+
+        eligibility_report = evaluate_tender_eligibility(tender=tender, org=org)
+        eligibility_out = TenderEligibilityOut(
+            tender_id=tender.id,
+            organization_tier=org.organization_tier,
+            overall_score=eligibility_report.overall_score,
+            eligible=eligibility_report.eligible,
+            summary=eligibility_report.summary,
+            checks=[
+                EligibilityCheckOut(
+                    code=c.code,
+                    label=c.label,
+                    status=c.status,
+                    detail=c.detail,
+                    weight=c.weight,
+                )
+                for c in eligibility_report.checks
+            ],
+        )
+
+        chunks = doc_repo.list_tender_chunks(auth.organization_id, tender.id, limit=250)
+        tier = (organization_tier or org.organization_tier or "msme").strip().lower()
+        checklist = extract_required_documents_from_chunks(
+            tender=tender,
+            org=org,
+            chunks=chunks,
+            tier_override=tier,
+        )
+        sections, score = build_bid_packet_sections(
+            tender=tender,
+            org=org,
+            required_documents=checklist,
+            tier_override=tier,
+        )
+        packet_rec = bid_repo.upsert_bid_packet(
+            organization_id=auth.organization_id,
+            tender_id=tender.id,
+            created_by_user_id=auth.user_id,
+            organization_tier=tier,
+            required_documents=checklist,
+            generated_sections=sections,
+            completeness_score=score,
+            status="ready" if score == 100 else "draft",
+        )
+        bid_out = BidPacketOut(
+            id=packet_rec.id,
+            organization_id=packet_rec.organization_id,
+            tender_id=packet_rec.tender_id,
+            created_by_user_id=packet_rec.created_by_user_id,
+            organization_tier=packet_rec.organization_tier,
+            required_documents=[ChecklistItemOut(**item) for item in packet_rec.required_documents],
+            generated_sections=packet_rec.generated_sections,
+            completeness_score=packet_rec.completeness_score,
+            status=packet_rec.status,
+            created_at=packet_rec.created_at,
+            updated_at=packet_rec.updated_at,
+        )
+
+        hit_models = [
+            VectorChunkMatch(
+                id=UUID(str(ch["id"])) if ch.get("id") else uuid4(),
+                tender_id=tender.id,
+                document_version_id=doc_rec.current_version_id,
+                page_number=int(ch.get("page_number", 1)),
+                section_path=ch.get("section_path"),
+                content=str(ch.get("content", "")),
+                metadata={},
+                score=1.0,
+            )
+            for ch in chunks[:5]
+            if str(ch.get("content", "")).strip()
+        ]
+        summary_question = (
+            "Summarize the scope of work, estimated cost, EMD/MSME exemption, "
+            "eligibility turnover/experience criteria, and mandatory submission requirements."
+        )
+        provider: LlmProviderProtocol = (
+            getattr(request.app.state, "llm_provider", None) or select_llm_provider(settings)
+        )
+        ai_brief = (
+            run_rag_agent(
+                organization_id=auth.organization_id,
+                user_id=auth.user_id,
+                tender_id=tender.id,
+                question=summary_question,
+                hits=hit_models,
+                provider=provider,
+                ingestion_repo=ingestion_repo,
+            )
+            if hit_models
+            else None
+        )
+        applicable_rules = match_applicable_rules(question=summary_question, hits=hit_models)
+
+        ingestion_repo.log_activity(
+            organization_id=auth.organization_id,
+            user_id=auth.user_id,
+            action="document.analyzed",
+            entity_type="tender",
+            entity_id=tender.id,
+            tender_id=tender.id,
+            details={
+                "filename": doc_rec.filename,
+                "pages_parsed": pages_parsed,
+                "chunks_indexed": chunks_indexed,
+                "eligibility_score": eligibility_out.overall_score,
+            },
+        )
+
+        return AnalyzeUploadResultOut(
+            tender=TenderOut(
+                id=tender.id,
+                organization_id=tender.organization_id,
+                portal_id=tender.portal_id,
+                created_by_user_id=tender.created_by_user_id,
+                portal_slug=tender.portal_slug,
+                category=tender.category,
+                location_state=tender.location_state,
+                location_city=tender.location_city,
+                estimated_value_inr=tender.estimated_value_inr,
+                emd_amount_inr=tender.emd_amount_inr,
+                is_msme_exempt=tender.is_msme_exempt,
+                title=tender.title,
+                issuing_authority=tender.issuing_authority,
+                reference_number=tender.reference_number,
+                tender_url=tender.tender_url,
+                published_at=tender.published_at,
+                deadline_at=tender.deadline_at,
+                status=tender.status,
+                extra_data=tender.extra_data,
+                first_seen_at=tender.first_seen_at,
+                last_crawled_at=tender.last_crawled_at,
+                created_at=tender.created_at,
+                updated_at=tender.updated_at,
+            ),
+            document=_to_doc_out(doc_rec),
+            eligibility=eligibility_out,
+            bid_packet=bid_out,
+            extracted_requirements=[
+                ExtractedRequirementOut(
+                    category=r.category,
+                    title=r.title,
+                    detail=r.detail,
+                    page_number=r.page_number,
+                    severity=r.severity,
+                )
+                for r in extracted.requirements
+            ],
+            compliance_rules=[
+                ComplianceRuleOut(
+                    rule_code=r.rule_code,
+                    title=r.title,
+                    applies=r.applies,
+                    explanation=r.explanation,
+                )
+                for r in applicable_rules
+            ],
+            ai_brief=ai_brief,
+            pages_parsed=pages_parsed,
+            chunks_indexed=chunks_indexed,
+            deduplicated=dedup,
+        )
+    except UploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except NoExtractableTextError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+@router.get("/{document_id}/download")
+def download_tender_document(
+    document_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+    storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
+) -> Response:
+    """Download or open a stored tender PDF from local storage, Supabase Storage, or source URL."""
+    doc = doc_repo.get_document(auth.organization_id, document_id)
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    local_path = storage.resolve_local_file(storage_path=doc.storage_path)
+    if local_path is not None and local_path.is_file():
+        return FileResponse(
+            path=local_path,
+            media_type=doc.mime_type,
+            filename=doc.filename,
+        )
+
+    signed = storage.create_signed_download_url(storage_path=doc.storage_path)
+    if signed:
+        return RedirectResponse(url=signed, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+    if doc.storage_path.startswith("url:"):
+        return RedirectResponse(
+            url=doc.storage_path[4:], status_code=status.HTTP_307_TEMPORARY_REDIRECT
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Document binary is not available for download.",
+    )

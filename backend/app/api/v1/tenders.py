@@ -3,29 +3,41 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.v1.deps import (
+    get_document_repo,
+    get_http_client,
     get_ingestion_repo,
     get_optional_category_repo,
+    get_org_repo,
     get_reporting_repo,
     get_tender_repo,
 )
+from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.domain.categorizer import classify_tender_category
+from app.domain.eligibility import evaluate_tender_eligibility
 from app.domain.models import PortalRecord, TenderRecord
+from app.domain.pdf_extractor import extract_requirements_from_chunks
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
 from app.repositories.category_repo import CategoryRepositoryProtocol
+from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
+from app.repositories.org_repo import OrganizationRepositoryProtocol
 from app.repositories.reporting_repo import ReportingRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
+from app.schemas.alerts import EligibilityCheckOut, TenderEligibilityOut
 from app.schemas.tender import (
     TenderActivityCreate,
     TenderCreate,
     TenderDetailOut,
     TenderListOut,
     TenderOut,
+    TenderRequirementItemOut,
+    TenderRequirementsListOut,
     TenderSuggestionOut,
     TenderSuggestionsListOut,
     TenderSummaryOut,
 )
+from app.services.live_portal_feed import sync_live_portal_feed
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
 
@@ -128,6 +140,27 @@ def create_or_import_tender(
         },
     )
     return _to_tender_out(record)
+
+
+@router.post("/sync-live-portals", status_code=status.HTTP_200_OK)
+def sync_live_portals(
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
+    http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
+) -> dict[str, int]:
+    """Sync live Indian procurement portal feeds (GeM, CPPP, MahaTenders, IREPS, NHAI)."""
+    return sync_live_portal_feed(
+        organization_id=auth.organization_id,
+        user_id=auth.user_id,
+        tender_repo=tender_repo,
+        ingestion_repo=ingestion_repo,
+        http_client=http_client,
+        category_repo=category_repo,
+    )
 
 
 @router.get("/summary", response_model=TenderSummaryOut)
@@ -257,3 +290,68 @@ def record_tender_activity(
         details=payload.details,
     )
     return {"status": "recorded", "action": action_name}
+
+
+@router.get("/{tender_id}/eligibility", response_model=TenderEligibilityOut)
+def check_tender_eligibility(
+    tender_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    org_repo: OrganizationRepositoryProtocol = Depends(get_org_repo),  # noqa: B008
+) -> TenderEligibilityOut:
+    """Compare tender financial & compliance criteria against the organization vault."""
+    result = tender_repo.get_tender_with_portal(auth.organization_id, tender_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    tender, _ = result
+    org = org_repo.get_organization(auth.organization_id)
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found."
+        )
+    report = evaluate_tender_eligibility(tender=tender, org=org)
+    return TenderEligibilityOut(
+        tender_id=tender.id,
+        organization_tier=org.organization_tier,
+        overall_score=report.overall_score,
+        eligible=report.eligible,
+        summary=report.summary,
+        checks=[
+            EligibilityCheckOut(
+                code=c.code,
+                label=c.label,
+                status=c.status,
+                detail=c.detail,
+                weight=c.weight,
+            )
+            for c in report.checks
+        ],
+    )
+
+
+@router.get("/{tender_id}/requirements", response_model=TenderRequirementsListOut)
+def get_tender_extracted_requirements(
+    tender_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+) -> TenderRequirementsListOut:
+    """Return extracted financial, experience, technical & risk clauses from indexed tender docs."""
+    result = tender_repo.get_tender_with_portal(auth.organization_id, tender_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    chunks = doc_repo.list_tender_chunks(auth.organization_id, tender_id, limit=150)
+    reqs = extract_requirements_from_chunks(chunks)
+    return TenderRequirementsListOut(
+        tender_id=tender_id,
+        items=[
+            TenderRequirementItemOut(
+                category=r.category,
+                title=r.title,
+                detail=r.detail,
+                page_number=r.page_number,
+                severity=r.severity,
+            )
+            for r in reqs
+        ],
+    )

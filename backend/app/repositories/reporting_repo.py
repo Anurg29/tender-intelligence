@@ -6,7 +6,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.domain.models import TenderRecord
-from app.schemas.tender import CategorySummaryOut, PortalSummaryOut, TenderSummaryOut
+from app.schemas.alerts import AlertItemOut, AlertsListOut
+from app.schemas.tender import (
+    BudgetBracketSummaryOut,
+    CategorySummaryOut,
+    PortalSummaryOut,
+    TenderSummaryOut,
+)
 
 
 class ReportingRepositoryProtocol(Protocol):
@@ -19,6 +25,8 @@ class ReportingRepositoryProtocol(Protocol):
         user_id: UUID | None,
         limit: int = 10,
     ) -> list[tuple[TenderRecord, int, str]]: ...
+
+    def get_alerts(self, organization_id: UUID, *, limit: int = 20) -> AlertsListOut: ...
 
 
 class SqlAlchemyReportingRepository:
@@ -105,6 +113,38 @@ class SqlAlchemyReportingRepository:
             .all()
         )
 
+        budget_sql = text(
+            """
+            SELECT
+                CASE
+                    WHEN estimated_value_inr IS NULL THEN 'unspecified'
+                    WHEN estimated_value_inr < 2500000 THEN 'under_25l'
+                    WHEN estimated_value_inr < 10000000 THEN '25l_to_1cr'
+                    WHEN estimated_value_inr < 100000000 THEN '1cr_to_10cr'
+                    ELSE 'above_10cr'
+                END AS bracket_key,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE is_msme_exempt = true)::int AS msme_exempt_count
+            FROM public.tenders
+            WHERE organization_id = :organization_id
+            GROUP BY bracket_key
+            """
+        )
+        budget_rows = (
+            self._session.execute(budget_sql, {"organization_id": organization_id})
+            .mappings()
+            .all()
+        )
+        bracket_labels = {
+            "under_25l": "Under ₹25 Lakh (Micro/Small)",
+            "25l_to_1cr": "₹25 Lakh – ₹1 Cr",
+            "1cr_to_10cr": "₹1 Cr – ₹10 Cr",
+            "above_10cr": "Above ₹10 Cr",
+            "unspecified": "Value Unspecified",
+        }
+        bracket_order = ["under_25l", "25l_to_1cr", "1cr_to_10cr", "above_10cr", "unspecified"]
+        budget_by_key = {str(r["bracket_key"]): r for r in budget_rows}
+
         if not totals_row:
             return TenderSummaryOut(
                 total_tenders=0,
@@ -141,6 +181,16 @@ class SqlAlchemyReportingRepository:
                     msme_exempt_count=int(row["msme_exempt_count"]),
                 )
                 for row in category_rows
+            ],
+            by_budget_bracket=[
+                BudgetBracketSummaryOut(
+                    bracket_key=key,
+                    label=bracket_labels[key],
+                    total=int(budget_by_key[key]["total"]),
+                    msme_exempt_count=int(budget_by_key[key]["msme_exempt_count"]),
+                )
+                for key in bracket_order
+                if key in budget_by_key
             ],
         )
 
@@ -289,3 +339,99 @@ class SqlAlchemyReportingRepository:
             )
             results.append((rec, int(r["match_score"]), str(r["reason"])))
         return results
+
+    def get_alerts(self, organization_id: UUID, *, limit: int = 20) -> AlertsListOut:
+        now = datetime.now(UTC)
+        horizon = now + timedelta(days=7)
+
+        deadlines_sql = text(
+            """
+            SELECT id, title, reference_number, deadline_at
+            FROM public.tenders
+            WHERE organization_id = :organization_id
+              AND status = 'open'
+              AND deadline_at IS NOT NULL
+              AND deadline_at >= :now_ts
+              AND deadline_at <= :horizon_ts
+            ORDER BY deadline_at ASC
+            LIMIT :limit
+            """
+        )
+        dl_rows = (
+            self._session.execute(
+                deadlines_sql,
+                {
+                    "organization_id": organization_id,
+                    "now_ts": now,
+                    "horizon_ts": horizon,
+                    "limit": limit,
+                },
+            )
+            .mappings()
+            .all()
+        )
+        items: list[AlertItemOut] = []
+        for r in dl_rows:
+            dl = r["deadline_at"]
+            items.append(
+                AlertItemOut(
+                    id=f"deadline:{r['id']}",
+                    kind="deadline",
+                    severity="warning",
+                    title=f"Upcoming Deadline: {r['title']}",
+                    detail=f"Ref {r['reference_number']} closes on {dl.strftime('%d %b %Y')}",
+                    tender_id=r["id"],
+                    created_at=dl,
+                )
+            )
+
+        act_sql = text(
+            """
+            SELECT id, action, entity_type, tender_id, details, created_at
+            FROM public.activity_logs
+            WHERE organization_id = :organization_id
+              AND action IN (
+                  'website.updated',
+                  'document.uploaded',
+                  'bid.generated',
+                  'crawl.succeeded'
+              )
+            ORDER BY created_at DESC
+            LIMIT :limit
+            """
+        )
+        act_rows = (
+            self._session.execute(
+                act_sql,
+                {"organization_id": organization_id, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+        for r in act_rows:
+            action = str(r["action"])
+            kind = "sync" if action == "website.updated" else "activity"
+            severity = "warning" if action == "website.updated" else "info"
+            details = dict(r["details"] or {})
+            items.append(
+                AlertItemOut(
+                    id=f"act:{r['id']}",
+                    kind=kind,
+                    severity=severity,
+                    title=action.replace(".", " ").title(),
+                    detail=(
+                        str(
+                            details.get("filename")
+                            or details.get("website_url")
+                            or details.get("portal_slug")
+                            or action
+                        )
+                    ),
+                    tender_id=r["tender_id"],
+                    created_at=r["created_at"],
+                )
+            )
+
+        items.sort(key=lambda it: it.created_at, reverse=True)
+        trimmed = items[:limit]
+        return AlertsListOut(items=trimmed, total=len(trimmed))

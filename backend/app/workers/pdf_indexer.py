@@ -1,5 +1,6 @@
 import hashlib
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import UUID
@@ -16,6 +17,10 @@ from app.workers.sync_service import _chunk_pages
 
 class UploadTooLargeError(ValueError):
     """Raised when a streamed file exceeds max_pdf_upload_bytes."""
+
+
+class NoExtractableTextError(ValueError):
+    """Raised when OCR is required instead of silently activating an empty index."""
 
 
 def stream_to_temp_and_hash(
@@ -85,6 +90,7 @@ def index_pdf_file_batched(
     doc_repo: DocumentRepositoryProtocol,
     storage_backend: ObjectStorageProtocol,
     embed_fn: EmbedFn,
+    ocr_fn: Callable[[bytes], str] | None = None,
     batch_size: int = 64,
     replaces_document_id: UUID | None = None,
 ) -> tuple[DocumentRecord, int, int, bool]:
@@ -135,9 +141,19 @@ def index_pdf_file_batched(
         pending_chunks: list[dict[str, Any]] = []
         for idx, page in enumerate(pdf, start=1):
             page_text = collapse_whitespace(page.get_text("text"))
+            extraction_method = "text"
+            if not page_text and ocr_fn is not None:
+                pixmap = page.get_pixmap(
+                    matrix=pymupdf.Matrix(2, 2),  # type: ignore[no-untyped-call]
+                    alpha=False,
+                )
+                page_text = collapse_whitespace(ocr_fn(pixmap.tobytes("png")))
+                extraction_method = "transformer_ocr"
             if not page_text:
                 continue
             page_chunks = _chunk_pages([(idx, page_text)], source_url=storage_path)
+            for chunk in page_chunks:
+                chunk["metadata"]["extraction_method"] = extraction_method
             pending_chunks.extend(page_chunks)
             if len(pending_chunks) >= batch_size:
                 indexed_chunks += _flush_chunk_batch(
@@ -150,6 +166,10 @@ def index_pdf_file_batched(
                 )
                 pending_chunks.clear()
 
+        if not pending_chunks and indexed_chunks == 0:
+            raise NoExtractableTextError(
+                "No machine-readable text found. Route this document to OCR before indexing."
+            )
         if pending_chunks:
             indexed_chunks += _flush_chunk_batch(
                 organization_id=organization_id,

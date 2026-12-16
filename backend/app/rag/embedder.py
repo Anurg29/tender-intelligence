@@ -32,16 +32,24 @@ def _load_model(model_name: str) -> Any:
         return _MODEL_CACHE[model_name]
 
 
-def default_passage_embedder(model_name: str = "intfloat/multilingual-e5-base") -> EmbedFn:
-    """Return an E5 passage embedder. The model loads on the first call, not here."""
-
+def _build_embedder(model_name: str, prefix: str) -> EmbedFn:
     def _embed(texts: list[str]) -> list[list[float]]:
         model = _load_model(model_name)
-        passages = [f"passage: {t}" for t in texts]
-        vectors = model.encode(passages, normalize_embeddings=True, show_progress_bar=False)
+        prefixed = [f"{prefix}: {t}" for t in texts]
+        vectors = model.encode(prefixed, normalize_embeddings=True, show_progress_bar=False)
         return [vec.tolist() for vec in vectors]
 
     return _embed
+
+
+def default_passage_embedder(model_name: str = "intfloat/multilingual-e5-base") -> EmbedFn:
+    """Return an E5 embedder for stored text. The model loads on the first call, not here."""
+    return _build_embedder(model_name, "passage")
+
+
+def default_query_embedder(model_name: str = "intfloat/multilingual-e5-base") -> EmbedFn:
+    """Return an E5 embedder for search questions, sharing the passage embedder's model."""
+    return _build_embedder(model_name, "query")
 
 
 def embed_checked(embed_fn: EmbedFn, texts: list[str]) -> list[list[float]]:

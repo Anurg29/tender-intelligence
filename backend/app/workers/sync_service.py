@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from app.connectors.base import SafeHttpClient
 from app.domain.categorizer import classify_tender_category, extract_msme_signals
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
+from app.rag.chunking import chunk_pages_structured
 from app.rag.embedder import EmbedFn, default_passage_embedder, embed_checked
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
@@ -17,6 +18,7 @@ from app.repositories.website_repo import WebsiteRepositoryProtocol
 from app.schemas.website import WebsiteSyncResultOut
 
 logger = logging.getLogger(__name__)
+
 
 def _extract_pages_from_pdf(raw_bytes: bytes) -> tuple[list[tuple[int, str]], str]:
     import pymupdf
@@ -52,36 +54,15 @@ def _chunk_pages(
     pages: list[tuple[int, str]],
     *,
     source_url: str,
-    max_chars: int = 500,
-    overlap: int = 60,
+    max_chars: int = 900,
+    overlap: int = 120,
 ) -> list[dict[str, Any]]:
-    chunks: list[dict[str, Any]] = []
-    for page_num, page_text in pages:
-        if len(page_text) <= max_chars:
-            chunks.append(
-                {
-                    "page_number": page_num,
-                    "section_path": f"page_{page_num}",
-                    "content": page_text,
-                    "metadata": {"source_url": source_url},
-                }
-            )
-            continue
-        start = 0
-        while start < len(page_text):
-            end = min(start + max_chars, len(page_text))
-            chunks.append(
-                {
-                    "page_number": page_num,
-                    "section_path": f"page_{page_num}",
-                    "content": page_text[start:end].strip(),
-                    "metadata": {"source_url": source_url},
-                }
-            )
-            if end == len(page_text):
-                break
-            start = max(end - overlap, start + 1)
-    return chunks
+    return chunk_pages_structured(
+        pages,
+        source_url=source_url,
+        max_chars=max_chars,
+        overlap_chars=overlap,
+    )
 
 
 def sync_single_website(

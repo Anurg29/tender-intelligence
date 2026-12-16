@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import set_organization_context
-from app.db.models import ActivityLog, Organization, User
+from app.db.models import ActivityLog, Organization, RefreshToken, User
 from app.domain.models import UserRecord
 
 
@@ -30,6 +30,20 @@ class AuthRepositoryProtocol(Protocol):
 
     def record_login(self, organization_id: UUID, user_id: UUID) -> UserRecord: ...
 
+    def update_profile(
+        self, organization_id: UUID, user_id: UUID, *, full_name: str | None,
+        phone_number: str | None, job_title: str | None, preferred_language: str | None,
+        notification_preferences: dict[str, bool] | None
+    ) -> UserRecord: ...
+
+    def create_refresh_token(
+        self, *, user: UserRecord, token_hash: str, expires_at: datetime
+    ) -> None: ...
+
+    def rotate_refresh_token(
+        self, *, token_hash: str, replacement_hash: str, replacement_expires_at: datetime
+    ) -> UserRecord | None: ...
+
 
 def _orm_to_user(user: User) -> UserRecord:
     return UserRecord(
@@ -37,6 +51,14 @@ def _orm_to_user(user: User) -> UserRecord:
         organization_id=user.organization_id,
         email=user.email,
         full_name=user.full_name,
+        phone_number=user.phone_number,
+        job_title=user.job_title,
+        preferred_language=user.preferred_language,
+        notification_preferences=dict(user.notification_preferences or {}),
+        avatar_storage_path=user.avatar_storage_path,
+        email_verified_at=user.email_verified_at,
+        last_password_changed_at=user.last_password_changed_at,
+        mfa_enabled=user.mfa_enabled,
         password_hash=user.password_hash,
         role=user.role,
         is_active=user.is_active,
@@ -130,4 +152,78 @@ class SqlAlchemyAuthRepository:
         )
         self._session.flush()
         self._session.refresh(user)
+        return _orm_to_user(user)
+
+    def update_profile(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+        *,
+        full_name: str | None,
+        phone_number: str | None,
+        job_title: str | None,
+        preferred_language: str | None,
+        notification_preferences: dict[str, bool] | None,
+    ) -> UserRecord:
+        user = self._session.scalars(
+            select(User)
+            .where(User.organization_id == organization_id, User.id == user_id)
+            .with_for_update()
+        ).first()
+        if not user:
+            raise LookupError("User not found.")
+        if full_name is not None:
+            user.full_name = full_name.strip()
+        if phone_number is not None:
+            user.phone_number = phone_number.strip() or None
+        if job_title is not None:
+            user.job_title = job_title.strip() or None
+        if preferred_language is not None:
+            user.preferred_language = preferred_language.strip().lower()
+        if notification_preferences is not None:
+            user.notification_preferences = dict(notification_preferences)
+        user.updated_at = datetime.now(UTC)
+        self._session.flush()
+        self._session.refresh(user)
+        return _orm_to_user(user)
+
+    def create_refresh_token(
+        self, *, user: UserRecord, token_hash: str, expires_at: datetime
+    ) -> None:
+        self._session.add(
+            RefreshToken(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                token_hash=token_hash,
+                expires_at=expires_at,
+            )
+        )
+        self._session.flush()
+
+    def rotate_refresh_token(
+        self,
+        *,
+        token_hash: str,
+        replacement_hash: str,
+        replacement_expires_at: datetime,
+    ) -> UserRecord | None:
+        row = self._session.scalars(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+        ).first()
+        now = datetime.now(UTC)
+        if row is None or row.revoked_at is not None or row.expires_at <= now:
+            return None
+        user = self._session.get(User, row.user_id)
+        if user is None or not user.is_active:
+            return None
+        row.revoked_at = now
+        self._session.add(
+            RefreshToken(
+                organization_id=row.organization_id,
+                user_id=row.user_id,
+                token_hash=replacement_hash,
+                expires_at=replacement_expires_at,
+            )
+        )
+        self._session.flush()
         return _orm_to_user(user)

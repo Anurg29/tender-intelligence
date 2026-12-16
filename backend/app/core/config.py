@@ -28,15 +28,24 @@ class Settings(BaseSettings):
     max_pdf_upload_bytes: int = Field(default=524_288_000, ge=1024)
     pdf_index_batch_size: int = Field(default=64, ge=8, le=512)
     supabase_jwt_secret: str = Field(default="")
-    jwt_expire_minutes: int = Field(default=1440, ge=5, le=43200)
+    jwt_expire_minutes: int = Field(default=15, ge=5, le=60)
+    refresh_token_expire_days: int = Field(default=30, ge=1, le=90)
     redis_url: str = Field(default="redis://localhost:6379/0")
 
+    llm_provider: Literal["auto", "groq", "gemini", "extractive"] = "auto"
+    groq_api_key: str = Field(default="")
+    groq_model: str = Field(default="llama-3.3-70b-versatile")
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-2.5-flash")
     embedding_model: str = Field(default="intfloat/multilingual-e5-base")
     embedding_dimension: int = Field(default=768)
+    enable_transformer_ocr: bool = False
+    handwriting_ocr_model: str = Field(default="microsoft/trocr-base-handwritten")
 
-    allowed_origins: str = "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
+    allowed_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
+    )
 
     crawl_timeout_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
     crawl_max_response_bytes: int = Field(default=5_242_880, ge=1024, le=20_971_520)
