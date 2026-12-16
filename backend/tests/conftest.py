@@ -711,7 +711,7 @@ class InMemoryWebsiteRepository:
         embeddings: list[list[float]],
     ) -> tuple[UUID, int]:
         for c in self.chunks:
-            if c["organization_id"] == organization_id and c["tender_id"] == tender_id:
+            if c["tender_id"] == tender_id and c["source_url"] == source_url:
                 c["is_current"] = False
         ver_id = uuid4()
         self.versions.setdefault(tender_id, []).append(
@@ -723,6 +723,7 @@ class InMemoryWebsiteRepository:
                     "organization_id": organization_id,
                     "tender_id": tender_id,
                     "document_version_id": ver_id,
+                    "source_url": source_url,
                     "content": chunk["content"],
                     "embedding": vec,
                     "is_current": True,
@@ -807,6 +808,7 @@ class InMemoryDocumentRepository:
 
     def __init__(self) -> None:
         self.documents: dict[UUID, DocumentRecord] = {}
+        self.version_owner: dict[UUID, UUID] = {}
         self.chunks: list[dict[str, Any]] = []
 
     def get_document_by_sha(
@@ -854,6 +856,7 @@ class InMemoryDocumentRepository:
             self.documents[existing.id] = existing
         else:
             existing.storage_path = storage_path
+        self.version_owner[ver_id] = existing.id
         return existing, ver_id
 
     def append_chunk_batch(
@@ -890,9 +893,9 @@ class InMemoryDocumentRepository:
         version_id: UUID,
         page_count: int,
     ) -> DocumentRecord:
-        _ = page_count
+        _ = (organization_id, tender_id, page_count)
         for ch in self.chunks:
-            if ch["organization_id"] == organization_id and ch["tender_id"] == tender_id:
+            if self.version_owner[ch["document_version_id"]] == document_id:
                 ch["is_current"] = ch["document_version_id"] == version_id
         doc = self.documents[document_id]
         doc.current_version_id = version_id
@@ -902,6 +905,16 @@ class InMemoryDocumentRepository:
             if ch["document_version_id"] == version_id and ch["is_current"]
         )
         return doc
+
+    def retire_document(
+        self, *, organization_id: UUID, tender_id: UUID, document_id: UUID
+    ) -> None:
+        _ = (organization_id, tender_id)
+        for ch in self.chunks:
+            if self.version_owner[ch["document_version_id"]] == document_id:
+                ch["is_current"] = False
+        self.documents[document_id].current_version_id = None
+        self.documents[document_id].chunk_count = 0
 
     def list_documents(
         self, organization_id: UUID, *, tender_id: UUID | None = None

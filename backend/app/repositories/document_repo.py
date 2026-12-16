@@ -47,6 +47,10 @@ class DocumentRepositoryProtocol(Protocol):
         page_count: int,
     ) -> DocumentRecord: ...
 
+    def retire_document(
+        self, *, organization_id: UUID, tender_id: UUID, document_id: UUID
+    ) -> None: ...
+
     def list_documents(
         self, organization_id: UUID, *, tender_id: UUID | None = None
     ) -> list[DocumentRecord]: ...
@@ -203,7 +207,12 @@ class SqlAlchemyDocumentRepository:
             .where(
                 DocumentChunk.organization_id == organization_id,
                 DocumentChunk.tender_id == tender_id,
-                DocumentChunk.document_version_id != version_id,
+                DocumentChunk.document_version_id.in_(
+                    select(DocumentVersion.id).where(
+                        DocumentVersion.document_id == document_id,
+                        DocumentVersion.id != version_id,
+                    )
+                ),
                 DocumentChunk.is_current.is_(True),
             )
             .values(is_current=False)
@@ -230,6 +239,39 @@ class SqlAlchemyDocumentRepository:
             )
         )
         return _orm_to_doc(doc, chunk_count=int(cnt or 0))
+
+    def retire_document(
+        self, *, organization_id: UUID, tender_id: UUID, document_id: UUID
+    ) -> None:
+        """Remove a superseded document from search while keeping its versions as evidence."""
+        doc = self._session.scalars(
+            select(Document)
+            .where(
+                Document.organization_id == organization_id,
+                Document.tender_id == tender_id,
+                Document.id == document_id,
+            )
+            .with_for_update()
+        ).first()
+        if doc is None:
+            raise LookupError(f"Document {document_id} not found on this tender.")
+        version_ids = select(DocumentVersion.id).where(DocumentVersion.document_id == document_id)
+        self._session.execute(
+            update(DocumentChunk)
+            .where(
+                DocumentChunk.organization_id == organization_id,
+                DocumentChunk.document_version_id.in_(version_ids),
+                DocumentChunk.is_current.is_(True),
+            )
+            .values(is_current=False)
+        )
+        self._session.execute(
+            update(DocumentVersion)
+            .where(DocumentVersion.document_id == document_id)
+            .values(is_current=False)
+        )
+        doc.current_version_id = None
+        self._session.flush()
 
     def list_documents(
         self, organization_id: UUID, *, tender_id: UUID | None = None

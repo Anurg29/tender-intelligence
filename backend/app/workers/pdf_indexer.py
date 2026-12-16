@@ -8,9 +8,10 @@ import pymupdf
 
 from app.domain.models import DocumentRecord
 from app.domain.rules import collapse_whitespace
+from app.rag.embedder import EmbedFn, embed_checked
 from app.repositories.document_repo import DocumentRepositoryProtocol
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
-from app.workers.sync_service import EmbedFn, _chunk_pages
+from app.workers.sync_service import _chunk_pages
 
 
 class UploadTooLargeError(ValueError):
@@ -57,12 +58,12 @@ def _flush_chunk_batch(
     version_id: UUID,
     pending_chunks: list[dict[str, Any]],
     doc_repo: DocumentRepositoryProtocol,
-    embed_fn: EmbedFn | None,
+    embed_fn: EmbedFn,
 ) -> int:
     if not pending_chunks:
         return 0
     texts = [str(c["content"]) for c in pending_chunks]
-    embeddings = embed_fn(texts) if embed_fn is not None else [[0.0] * 768 for _ in texts]
+    embeddings = embed_checked(embed_fn, texts)
     return doc_repo.append_chunk_batch(
         organization_id=organization_id,
         tender_id=tender_id,
@@ -83,12 +84,24 @@ def index_pdf_file_batched(
     sha256: str,
     doc_repo: DocumentRepositoryProtocol,
     storage_backend: ObjectStorageProtocol,
-    embed_fn: EmbedFn | None = None,
+    embed_fn: EmbedFn,
     batch_size: int = 64,
+    replaces_document_id: UUID | None = None,
 ) -> tuple[DocumentRecord, int, int, bool]:
-    """Store large PDF in object storage and index page chunks in memory-bounded batches."""
+    """Store large PDF in object storage and index page chunks in memory-bounded batches.
+
+    Other documents on the tender stay searchable. Pass replaces_document_id when this PDF
+    supersedes an earlier one (e.g. a revised RFP), so the obsolete text is retired.
+    """
     existing = doc_repo.get_document_by_sha(organization_id, tender_id, sha256)
-    if existing is not None and existing.current_version_id is not None:
+    # chunk_count only counts searchable chunks, so a hidden or superseded file is re-indexed.
+    if existing is not None and existing.chunk_count > 0:
+        if replaces_document_id is not None and replaces_document_id != existing.id:
+            doc_repo.retire_document(
+                organization_id=organization_id,
+                tender_id=tender_id,
+                document_id=replaces_document_id,
+            )
         return existing, 0, existing.chunk_count, True
 
     object_key = build_pdf_object_key(
@@ -154,4 +167,10 @@ def index_pdf_file_batched(
             version_id=version_id,
             page_count=page_count,
         )
+        if replaces_document_id is not None and replaces_document_id != doc_rec.id:
+            doc_repo.retire_document(
+                organization_id=organization_id,
+                tender_id=tender_id,
+                document_id=replaces_document_id,
+            )
     return activated, page_count, indexed_chunks, False

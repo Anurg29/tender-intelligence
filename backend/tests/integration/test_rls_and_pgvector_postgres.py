@@ -179,8 +179,11 @@ def test_postgres_rls_auth_suggestions_and_pgvector() -> None:
                     tender_id=t1.id,
                     current_only=True,
                 )
-                assert len(current_hits) == 1
-                assert "Updated EMD" in current_hits[0].content
+                # The page's old version is retired; the tender's other content stays searchable.
+                assert {h.content for h in current_hits} == {
+                    "Updated EMD is INR 5 lakh.",
+                    "Minimum annual turnover INR 50 lakh over three financial years.",
+                }
 
             # Verify Org B cannot read Org A's users or tenders under RLS role
             with session.begin():

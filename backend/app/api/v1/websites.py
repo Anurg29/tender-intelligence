@@ -18,12 +18,13 @@ from app.core.config import Settings
 from app.core.security import _host_matches_allowlist
 from app.domain.models import WebsiteLinkRecord
 from app.domain.rules import canonicalize_url
+from app.rag.embedder import EmbedFn
 from app.repositories.category_repo import CategoryRepositoryProtocol
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 from app.repositories.website_repo import WebsiteRepositoryProtocol
 from app.schemas.website import WebsiteLinkCreate, WebsiteLinkOut, WebsiteSyncResultOut
-from app.workers.sync_service import EmbedFn, sync_single_website
+from app.workers.sync_service import sync_single_website
 
 router = APIRouter(prefix="/websites", tags=["websites"])
 
@@ -104,7 +105,7 @@ def sync_due_websites(
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
-    embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
     category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
         get_optional_category_repo
     ),
@@ -140,7 +141,7 @@ def sync_website_now(
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
     http_client: SafeHttpClient = Depends(get_http_client),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
-    embed_fn: EmbedFn | None = Depends(get_embed_fn),  # noqa: B008
+    embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
     category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
         get_optional_category_repo
     ),
