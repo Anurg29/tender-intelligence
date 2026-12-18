@@ -1,8 +1,16 @@
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_app_settings, get_auth_repo, get_scoped_auth_repo
+from app.api.v1.deps import (
+    get_app_settings,
+    get_auth_repo,
+    get_embed_fn,
+    get_public_db_session,
+    get_scoped_auth_repo,
+)
 from app.core.auth import (
     AuthContext,
     create_access_token,
@@ -13,8 +21,19 @@ from app.core.auth import (
     verify_password,
 )
 from app.core.config import Settings
+from app.db.base import set_organization_context
 from app.domain.models import UserRecord
-from app.repositories.auth_repo import AuthRepositoryProtocol, EmailAlreadyExistsError
+from app.rag.embedder import EmbedFn
+from app.repositories.auth_repo import (
+    AuthRepositoryProtocol,
+    EmailAlreadyExistsError,
+    SqlAlchemyAuthRepository,
+)
+from app.repositories.document_repo import SqlAlchemyDocumentRepository
+from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
+from app.repositories.org_repo import SqlAlchemyOrgRepository
+from app.repositories.tender_repo import SqlAlchemyTenderRepository
+from app.repositories.workflow_repo import SqlAlchemyWorkflowRepository
 from app.schemas.auth import (
     AuthTokenResponse,
     LoginRequest,
@@ -23,6 +42,7 @@ from app.schemas.auth import (
     UserOut,
     UserProfileUpdate,
 )
+from app.services.demo_seed import seed_demo_contractor_workspace
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -92,6 +112,63 @@ def register_user(
             detail=str(exc),
         ) from exc
 
+    return _issue_token_pair(user=user, auth_repo=auth_repo, settings=settings)
+
+
+@router.post("/demo", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+def start_demo_sandbox(
+    request: Request,
+    session: Session | None = Depends(get_public_db_session),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+    embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
+) -> AuthTokenResponse:
+    """Provision an isolated Vidarbha Civil Works demo workspace with sample NIT + Corrigendum."""
+    auth_repo_override = getattr(request.app.state, "auth_repo", None)
+    if auth_repo_override is not None:
+        auth_repo: AuthRepositoryProtocol = auth_repo_override
+    elif session is not None:
+        auth_repo = SqlAlchemyAuthRepository(session)
+    else:
+        raise RuntimeError("Database session is not initialized.")
+
+    demo_tag = uuid4().hex[:8]
+    user = auth_repo.register_user_with_organization(
+        email=f"demo-{demo_tag}@vidarbha-civil.example.com",
+        full_name="Prakash Deshmukh (Demo)",
+        password_hash=hash_password(f"DemoPass-{demo_tag}-!9"),
+        organization_name=f"Vidarbha Civil Works ({demo_tag})",
+    )
+    if session is not None:
+        set_organization_context(session, user.organization_id)
+
+    org_repo = getattr(request.app.state, "org_repo", None) or SqlAlchemyOrgRepository(
+        session  # type: ignore[arg-type]
+    )
+    tender_repo = getattr(request.app.state, "tender_repo", None) or SqlAlchemyTenderRepository(
+        session  # type: ignore[arg-type]
+    )
+    doc_repo = getattr(request.app.state, "document_repo", None) or SqlAlchemyDocumentRepository(
+        session  # type: ignore[arg-type]
+    )
+    workflow_repo = (
+        getattr(request.app.state, "workflow_repo", None)
+        or SqlAlchemyWorkflowRepository(session)  # type: ignore[arg-type]
+    )
+    ingestion_repo = (
+        getattr(request.app.state, "ingestion_repo", None)
+        or SqlAlchemyIngestionRepository(session)  # type: ignore[arg-type]
+    )
+
+    seed_demo_contractor_workspace(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        org_repo=org_repo,
+        tender_repo=tender_repo,
+        doc_repo=doc_repo,
+        workflow_repo=workflow_repo,
+        ingestion_repo=ingestion_repo,
+        embed_fn=embed_fn,
+    )
     return _issue_token_pair(user=user, auth_repo=auth_repo, settings=settings)
 
 

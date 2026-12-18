@@ -29,6 +29,7 @@ from app.repositories.reporting_repo import (
 )
 from app.repositories.tender_repo import SqlAlchemyTenderRepository, TenderRepositoryProtocol
 from app.repositories.website_repo import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
+from app.repositories.workflow_repo import SqlAlchemyWorkflowRepository, WorkflowRepositoryProtocol
 from app.storage.object_store import (
     LocalDiskObjectStorage,
     ObjectStorageProtocol,
@@ -221,6 +222,30 @@ def get_bid_repo(
     if session is None:
         raise RuntimeError("Database session is not initialized.")
     return SqlAlchemyBidRepository(session)
+
+
+def get_workflow_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> WorkflowRepositoryProtocol:
+    override = getattr(request.app.state, "workflow_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyWorkflowRepository(session)
+
+
+def get_optional_workflow_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> WorkflowRepositoryProtocol | None:
+    override = getattr(request.app.state, "workflow_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        return None
+    return SqlAlchemyWorkflowRepository(session)
 
 
 def get_object_storage(request: Request) -> ObjectStorageProtocol:

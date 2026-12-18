@@ -1,11 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from pathlib import Path
+from typing import cast
+from uuid import UUID
 
-from app.api.v1.deps import get_category_repo, get_org_repo
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse, RedirectResponse, Response
+
+from app.api.v1.deps import (
+    get_app_settings,
+    get_category_repo,
+    get_ingestion_repo,
+    get_object_storage,
+    get_org_repo,
+    get_workflow_repo,
+)
 from app.core.auth import AuthContext, get_auth_context
-from app.domain.models import OrganizationRecord
+from app.core.config import Settings
+from app.domain.models import CompanyCertificateRecord, OrganizationRecord
 from app.repositories.category_repo import CategoryRepositoryProtocol
+from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.org_repo import OrganizationRepositoryProtocol
+from app.repositories.workflow_repo import WorkflowRepositoryProtocol
 from app.schemas.organization import OrganizationOut, OrganizationProfileUpdate, PastProjectItem
+from app.schemas.workflow import (
+    CertificateStatus,
+    CertificateType,
+    CompanyCertificateOut,
+    CompanyCertificateStatusUpdate,
+)
+from app.storage.object_store import ObjectStorageProtocol
+from app.workers.pdf_indexer import UploadTooLargeError, stream_to_temp_and_hash
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -112,3 +135,151 @@ def update_my_organization_profile(
             detail=str(exc),
         ) from exc
     return _to_org_out(updated)
+
+
+def _to_certificate_out(rec: CompanyCertificateRecord) -> CompanyCertificateOut:
+    return CompanyCertificateOut(
+        id=rec.id,
+        organization_id=rec.organization_id,
+        uploaded_by_user_id=rec.uploaded_by_user_id,
+        certificate_type=rec.certificate_type,
+        certificate_title=rec.certificate_title,
+        file_name=rec.file_name,
+        file_type=rec.file_type,
+        file_checksum=rec.file_checksum,
+        file_path=rec.file_path,
+        verification_status=cast(CertificateStatus, rec.verification_status),
+        review_notes=rec.review_notes,
+        expires_at=rec.expires_at,
+        created_at=rec.created_at,
+        updated_at=rec.updated_at,
+    )
+
+
+@router.get("/me/certificates", response_model=list[CompanyCertificateOut])
+def list_company_certificates(
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> list[CompanyCertificateOut]:
+    """List company compliance certificates stored for eligibility verification."""
+    return [_to_certificate_out(c) for c in workflow_repo.list_certificates(auth.organization_id)]
+
+
+@router.post(
+    "/me/certificates",
+    response_model=CompanyCertificateOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_company_certificate(
+    file: UploadFile = File(...),  # noqa: B008
+    certificate_type: CertificateType = Form(...),  # noqa: B008
+    certificate_title: str = Form(...),  # noqa: B008
+    verification_status: CertificateStatus = Form(default="verified"),  # noqa: B008
+    review_notes: str | None = Form(default=None),  # noqa: B008
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+) -> CompanyCertificateOut:
+    """Upload a company compliance certificate (GST, PAN, Registration, Turnover, Work Order)."""
+    filename = file.filename or "certificate.pdf"
+    mime_type = (file.content_type or "application/pdf").lower()
+    suffix = Path(filename).suffix or ".pdf"
+    tmp_path: Path | None = None
+    try:
+        tmp_path, sha256, _ = stream_to_temp_and_hash(
+            file.file,
+            max_bytes=settings.max_pdf_upload_bytes,
+            suffix=suffix,
+        )
+        safe_name = Path(filename).name.replace(" ", "_")
+        object_key = (
+            f"org/{auth.organization_id}/certificates/{certificate_type}/{sha256[:16]}_{safe_name}"
+        )
+        storage_path = storage.store_file(
+            object_key=object_key,
+            file_path=tmp_path,
+            content_type=mime_type,
+        )
+        rec = workflow_repo.create_certificate(
+            organization_id=auth.organization_id,
+            uploaded_by_user_id=auth.user_id,
+            certificate_type=certificate_type,
+            certificate_title=certificate_title.strip() or filename,
+            file_name=filename,
+            file_type=mime_type,
+            file_checksum=sha256,
+            file_path=storage_path,
+            verification_status=verification_status,
+            review_notes=review_notes,
+        )
+        ingestion_repo.log_activity(
+            organization_id=auth.organization_id,
+            user_id=auth.user_id,
+            action="certificate.uploaded",
+            entity_type="company_certificate",
+            entity_id=rec.id,
+            details={
+                "certificate_type": certificate_type,
+                "file_name": filename,
+                "verification_status": verification_status,
+            },
+        )
+        return _to_certificate_out(rec)
+    except UploadTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+@router.patch("/me/certificates/{certificate_id}", response_model=CompanyCertificateOut)
+def update_company_certificate_status(
+    certificate_id: UUID,
+    payload: CompanyCertificateStatusUpdate,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> CompanyCertificateOut:
+    """Update verification status (verified / pending_review / rejected) of a certificate."""
+    updated = workflow_repo.update_certificate_status(
+        auth.organization_id,
+        certificate_id,
+        verification_status=payload.verification_status,
+        review_notes=payload.review_notes,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Certificate not found.")
+    return _to_certificate_out(updated)
+
+
+@router.delete("/me/certificates/{certificate_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_company_certificate(
+    certificate_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> None:
+    if not workflow_repo.delete_certificate(auth.organization_id, certificate_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Certificate not found.")
+
+
+@router.get("/me/certificates/{certificate_id}/download")
+def download_company_certificate(
+    certificate_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+    storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
+) -> Response:
+    cert = workflow_repo.get_certificate(auth.organization_id, certificate_id)
+    if not cert:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Certificate not found.")
+    local_path = storage.resolve_local_file(storage_path=cert.file_path)
+    if local_path is not None and local_path.is_file():
+        return FileResponse(path=local_path, media_type=cert.file_type, filename=cert.file_name)
+    signed = storage.create_signed_download_url(storage_path=cert.file_path)
+    if signed:
+        return RedirectResponse(url=signed, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Certificate file not found.")

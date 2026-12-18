@@ -21,6 +21,10 @@ class DocumentOut(BaseModel):
     storage_path: str
     current_version_id: UUID | None = None
     chunk_count: int = 0
+    version_number: int = 1
+    document_category: str = "notice"
+    scan_confidence_score: float | None = None
+    requires_scan_review: bool = False
     created_at: datetime
 
 

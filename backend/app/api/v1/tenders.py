@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -7,15 +9,17 @@ from app.api.v1.deps import (
     get_http_client,
     get_ingestion_repo,
     get_optional_category_repo,
+    get_optional_workflow_repo,
     get_org_repo,
     get_reporting_repo,
     get_tender_repo,
+    get_workflow_repo,
 )
+from app.api.v1.helpers import build_eligibility_out, to_tender_out
 from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.domain.categorizer import classify_tender_category
-from app.domain.eligibility import evaluate_tender_eligibility
-from app.domain.models import PortalRecord, TenderRecord
+from app.domain.models import PortalRecord, TenderBidDecisionRecord, TenderRecord
 from app.domain.pdf_extractor import extract_requirements_from_chunks
 from app.domain.rules import canonicalize_url, collapse_whitespace, normalize_tender_reference
 from app.repositories.category_repo import CategoryRepositoryProtocol
@@ -24,7 +28,8 @@ from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.org_repo import OrganizationRepositoryProtocol
 from app.repositories.reporting_repo import ReportingRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
-from app.schemas.alerts import EligibilityCheckOut, TenderEligibilityOut
+from app.repositories.workflow_repo import WorkflowRepositoryProtocol
+from app.schemas.alerts import TenderEligibilityOut
 from app.schemas.tender import (
     TenderActivityCreate,
     TenderCreate,
@@ -37,36 +42,39 @@ from app.schemas.tender import (
     TenderSuggestionsListOut,
     TenderSummaryOut,
 )
+from app.schemas.workflow import (
+    ActionQueueItemOut,
+    ActionQueueOut,
+    SavedTenderSearchCreate,
+    SavedTenderSearchOut,
+    TenderBidDecisionOut,
+    TenderBidDecisionRequest,
+    TenderUpdateDiffRowOut,
+    TenderUpdatesOut,
+    TenderVersionSummaryOut,
+)
 from app.services.live_portal_feed import sync_live_portal_feed
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
 
 
 def _to_tender_out(record: TenderRecord) -> TenderOut:
-    return TenderOut(
-        id=record.id,
-        organization_id=record.organization_id,
-        portal_id=record.portal_id,
-        created_by_user_id=record.created_by_user_id,
-        portal_slug=record.portal_slug,
-        category=record.category,
-        location_state=record.location_state,
-        location_city=record.location_city,
-        estimated_value_inr=record.estimated_value_inr,
-        emd_amount_inr=record.emd_amount_inr,
-        is_msme_exempt=record.is_msme_exempt,
-        title=record.title,
-        issuing_authority=record.issuing_authority,
-        reference_number=record.reference_number,
-        tender_url=record.tender_url,
-        published_at=record.published_at,
-        deadline_at=record.deadline_at,
-        status=record.status,
-        extra_data=record.extra_data,
-        first_seen_at=record.first_seen_at,
-        last_crawled_at=record.last_crawled_at,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
+    return to_tender_out(record)
+
+
+def _to_decision_out(rec: TenderBidDecisionRecord) -> TenderBidDecisionOut:
+    return TenderBidDecisionOut(
+        id=rec.id,
+        organization_id=rec.organization_id,
+        tender_id=rec.tender_id,
+        decided_by_user_id=rec.decided_by_user_id,
+        bid_decision=cast(Literal["bid", "hold", "no_bid"], rec.bid_decision),
+        decision_reason=rec.decision_reason,
+        portal_deadline_verified=rec.portal_deadline_verified,
+        recheck_required=rec.recheck_required,
+        reviewed_document_version_id=rec.reviewed_document_version_id,
+        created_at=rec.created_at,
+        updated_at=rec.updated_at,
     )
 
 
@@ -192,12 +200,149 @@ def get_tender_suggestions(
     )
 
 
+@router.get("/saved-searches", response_model=list[SavedTenderSearchOut])
+def list_saved_searches(
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> list[SavedTenderSearchOut]:
+    """List saved tender discovery searches & alert triggers."""
+    return [
+        SavedTenderSearchOut(
+            id=s.id,
+            organization_id=s.organization_id,
+            user_id=s.user_id,
+            search_name=s.search_name,
+            search_filters=s.search_filters,
+            alerts_enabled=s.alerts_enabled,
+            created_at=s.created_at,
+        )
+        for s in workflow_repo.list_saved_searches(auth.organization_id)
+    ]
+
+
+@router.post(
+    "/saved-searches",
+    response_model=SavedTenderSearchOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_saved_search(
+    payload: SavedTenderSearchCreate,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> SavedTenderSearchOut:
+    """Save current discovery filter criteria to generate ongoing tender alerts."""
+    rec = workflow_repo.create_saved_search(
+        organization_id=auth.organization_id,
+        user_id=auth.user_id,
+        search_name=payload.search_name.strip(),
+        search_filters=payload.search_filters,
+        alerts_enabled=payload.alerts_enabled,
+    )
+    return SavedTenderSearchOut(
+        id=rec.id,
+        organization_id=rec.organization_id,
+        user_id=rec.user_id,
+        search_name=rec.search_name,
+        search_filters=rec.search_filters,
+        alerts_enabled=rec.alerts_enabled,
+        created_at=rec.created_at,
+    )
+
+
+@router.delete("/saved-searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_saved_search(
+    search_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> None:
+    if not workflow_repo.delete_saved_search(auth.organization_id, search_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved search not found.")
+
+
+@router.get("/action-queue", response_model=ActionQueueOut)
+def get_dashboard_action_queue(
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    org_repo: OrganizationRepositoryProtocol = Depends(get_org_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> ActionQueueOut:
+    """Return deep-linked urgent tasks (changed deadlines, missing certificates, rechecks)."""
+    items: list[ActionQueueItemOut] = []
+    tenders, _, _ = tender_repo.list_tenders_paginated(auth.organization_id, limit=50)
+    tender_map = {t.id: t for t in tenders}
+
+    for dec in workflow_repo.list_recheck_decisions(auth.organization_id):
+        t = tender_map.get(dec.tender_id)
+        if t:
+            items.append(
+                ActionQueueItemOut(
+                    id=f"recheck:{t.id}",
+                    kind="recheck_decision",
+                    severity="warning",
+                    title=f"Corrigendum requires recheck: {t.title}",
+                    detail=(
+                        f"Previous decision '{dec.bid_decision}' needs review after notice update."
+                    ),
+                    tender_id=t.id,
+                    target_tab="updates",
+                    created_at=dec.updated_at,
+                )
+            )
+
+    now = datetime.now(UTC)
+    horizon = now + timedelta(days=7)
+    for t in tenders:
+        if t.status == "open" and t.deadline_at and now <= t.deadline_at <= horizon:
+            items.append(
+                ActionQueueItemOut(
+                    id=f"deadline:{t.id}",
+                    kind="changed_deadline",
+                    severity="warning",
+                    title=f"Closing soon: {t.title}",
+                    detail=(
+                        f"Verify deadline {t.deadline_at.strftime('%d %b %Y')} on {t.portal_slug}."
+                    ),
+                    tender_id=t.id,
+                    target_tab="updates",
+                    created_at=t.deadline_at,
+                )
+            )
+
+    org = org_repo.get_organization(auth.organization_id)
+    certs = workflow_repo.list_certificates(auth.organization_id)
+    has_reg_cert = any(
+        c.certificate_type in ("contractor_registration", "gst_cert")
+        and c.verification_status == "verified"
+        for c in certs
+    )
+    if org and not has_reg_cert and tenders:
+        lead = tenders[0]
+        items.append(
+            ActionQueueItemOut(
+                id=f"cert:{lead.id}",
+                kind="missing_certificate",
+                severity="info",
+                title=f"Link company certificate for {lead.title}",
+                detail="Upload contractor registration / statutory certificate in Eligibility.",
+                tender_id=lead.id,
+                target_tab="eligibility",
+                created_at=now,
+            )
+        )
+
+    return ActionQueueOut(items=items[:20], total=len(items))
+
+
 @router.get("", response_model=TenderListOut)
 def list_tenders(
     status_filter: str | None = Query(default=None, alias="status"),
     portal_slug: str | None = Query(default=None),
     category: str | None = Query(default=None),
     location_state: str | None = Query(default=None),
+    location_city: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    saved_only: bool | None = Query(default=None),
+    sort: Literal["recent", "closing_soon"] = Query(default="recent"),
     msme_exempt: bool | None = Query(default=None),
     max_emd: int | None = Query(default=None, ge=0),
     max_value: int | None = Query(default=None, ge=0),
@@ -206,7 +351,7 @@ def list_tenders(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
 ) -> TenderListOut:
-    """List tenders scoped to organization with category, state, and MSME/EMD filters."""
+    """List tenders scoped to org with search, shortlist, sort, category and MSME filters."""
     try:
         records, next_cursor, has_more = tender_repo.list_tenders_paginated(
             auth.organization_id,
@@ -214,6 +359,11 @@ def list_tenders(
             portal_slug=portal_slug,
             category=category,
             location_state=location_state,
+            location_city=location_city,
+            q=q,
+            saved_only=saved_only,
+            user_id=auth.user_id,
+            sort=sort,
             msme_exempt=msme_exempt,
             max_emd_inr=max_emd,
             max_value_inr=max_value,
@@ -298,8 +448,12 @@ def check_tender_eligibility(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     org_repo: OrganizationRepositoryProtocol = Depends(get_org_repo),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_workflow_repo
+    ),
 ) -> TenderEligibilityOut:
-    """Compare tender financial & compliance criteria against the organization vault."""
+    """Compare tender financial & compliance criteria against Organization Vault + Certificates."""
     result = tender_repo.get_tender_with_portal(auth.organization_id, tender_id)
     if not result:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
@@ -309,22 +463,204 @@ def check_tender_eligibility(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found."
         )
-    report = evaluate_tender_eligibility(tender=tender, org=org)
-    return TenderEligibilityOut(
-        tender_id=tender.id,
-        organization_tier=org.organization_tier,
-        overall_score=report.overall_score,
-        eligible=report.eligible,
-        summary=report.summary,
-        checks=[
-            EligibilityCheckOut(
-                code=c.code,
-                label=c.label,
-                status=c.status,
-                detail=c.detail,
-                weight=c.weight,
+    certs = workflow_repo.list_certificates(auth.organization_id) if workflow_repo else []
+    versions = (
+        workflow_repo.list_tender_versions(auth.organization_id, tender_id)
+        if workflow_repo
+        else []
+    )
+    min_turnover = None
+    for ver in reversed(versions):
+        val = ver.extracted_tender_summary.get("min_turnover_inr")
+        if isinstance(val, int):
+            min_turnover = val
+            break
+    decision = (
+        workflow_repo.get_decision(auth.organization_id, tender_id) if workflow_repo else None
+    )
+    docs = doc_repo.list_documents(auth.organization_id, tender_id=tender_id)
+    return build_eligibility_out(
+        tender=tender,
+        org=org,
+        certificates=certs,
+        extracted_min_turnover_inr=min_turnover,
+        recheck_required=bool(decision.recheck_required) if decision else False,
+        based_on_documents=[d.filename for d in docs],
+    )
+
+
+@router.post("/{tender_id}/eligibility/recheck", response_model=TenderEligibilityOut)
+def recheck_tender_eligibility(
+    tender_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    org_repo: OrganizationRepositoryProtocol = Depends(get_org_repo),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+) -> TenderEligibilityOut:
+    """Re-run eligibility against latest corrigendum/certificates and clear recheck_required."""
+    result = tender_repo.get_tender_with_portal(auth.organization_id, tender_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    tender, _ = result
+    org = org_repo.get_organization(auth.organization_id)
+    if not org:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found."
+        )
+    versions = workflow_repo.list_tender_versions(auth.organization_id, tender_id)
+    latest_ver_id = versions[-1].id if versions else None
+    workflow_repo.clear_tender_recheck_required(
+        auth.organization_id,
+        tender_id,
+        reviewed_document_version_id=latest_ver_id,
+    )
+    min_turnover = None
+    for ver in reversed(versions):
+        val = ver.extracted_tender_summary.get("min_turnover_inr")
+        if isinstance(val, int):
+            min_turnover = val
+            break
+    ingestion_repo.log_activity(
+        organization_id=auth.organization_id,
+        user_id=auth.user_id,
+        action="eligibility.rechecked",
+        entity_type="tender",
+        entity_id=tender_id,
+        tender_id=tender_id,
+    )
+    certs = workflow_repo.list_certificates(auth.organization_id)
+    docs = doc_repo.list_documents(auth.organization_id, tender_id=tender_id)
+    return build_eligibility_out(
+        tender=tender,
+        org=org,
+        certificates=certs,
+        extracted_min_turnover_inr=min_turnover,
+        recheck_required=False,
+        based_on_documents=[d.filename for d in docs],
+    )
+
+
+@router.get("/{tender_id}/decision", response_model=TenderBidDecisionOut | None)
+def get_tender_bid_decision(
+    tender_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> TenderBidDecisionOut | None:
+    """Get recorded Bid / Hold / No-Bid decision for this tender."""
+    if not tender_repo.get_tender_with_portal(auth.organization_id, tender_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    rec = workflow_repo.get_decision(auth.organization_id, tender_id)
+    return _to_decision_out(rec) if rec else None
+
+
+@router.post("/{tender_id}/decision", response_model=TenderBidDecisionOut)
+def record_tender_bid_decision(
+    tender_id: UUID,
+    payload: TenderBidDecisionRequest,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+) -> TenderBidDecisionOut:
+    """Record explicit Bid / Hold / No-Bid decision with reason & official portal verification."""
+    if not tender_repo.get_tender_with_portal(auth.organization_id, tender_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    versions = workflow_repo.list_tender_versions(auth.organization_id, tender_id)
+    latest_ver_id = versions[-1].id if versions else None
+    rec = workflow_repo.upsert_decision(
+        organization_id=auth.organization_id,
+        tender_id=tender_id,
+        decided_by_user_id=auth.user_id,
+        bid_decision=payload.bid_decision,
+        decision_reason=payload.decision_reason.strip(),
+        portal_deadline_verified=payload.portal_deadline_verified,
+        reviewed_document_version_id=latest_ver_id,
+    )
+    ingestion_repo.log_activity(
+        organization_id=auth.organization_id,
+        user_id=auth.user_id,
+        action=f"decision.{payload.bid_decision}",
+        entity_type="tender_bid_decision",
+        entity_id=rec.id,
+        tender_id=tender_id,
+        details={"portal_deadline_verified": payload.portal_deadline_verified},
+    )
+    return _to_decision_out(rec)
+
+
+@router.get("/{tender_id}/updates", response_model=TenderUpdatesOut)
+def get_tender_version_updates(
+    tender_id: UUID,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol = Depends(get_workflow_repo),  # noqa: B008
+) -> TenderUpdatesOut:
+    """Compare original notice V1 against approved Corrigendum / revised versions."""
+    if not tender_repo.get_tender_with_portal(auth.organization_id, tender_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
+    versions = workflow_repo.list_tender_versions(auth.organization_id, tender_id)
+    decision = workflow_repo.get_decision(auth.organization_id, tender_id)
+    recheck_required = bool(decision.recheck_required) if decision else False
+
+    diffs: list[TenderUpdateDiffRowOut] = []
+    latest_amendment: str | None = None
+    if len(versions) >= 2:
+        v1 = versions[0].extracted_tender_summary
+        latest_ver = versions[-1]
+        v_new = latest_ver.extracted_tender_summary
+        if latest_ver.document_category == "corrigendum" or latest_ver.version_number > 1:
+            latest_amendment = latest_ver.filename
+
+        compare_fields = (
+            ("Closing date", "deadline_at"),
+            ("Minimum average turnover", "min_turnover_inr"),
+            ("Estimated cost", "estimated_value_inr"),
+            ("EMD amount", "emd_amount_inr"),
+        )
+        for label, key in compare_fields:
+            old_val = v1.get(key)
+            new_val = v_new.get(key)
+            if old_val is None and new_val is None:
+                continue
+            old_str = str(old_val) if old_val is not None else "Not specified"
+            new_str = str(new_val) if new_val is not None else "Not specified"
+            diffs.append(
+                TenderUpdateDiffRowOut(
+                    field=label,
+                    original_value=old_str,
+                    updated_value=new_str,
+                    changed=old_str != new_str,
+                )
             )
-            for c in report.checks
+    changed_count = sum(1 for d in diffs if d.changed)
+    amend_name = latest_amendment or "latest update"
+    banner = (
+        f"The previous check is out of date. {changed_count} field(s) changed in {amend_name}."
+        if (recheck_required or changed_count > 0)
+        else None
+    )
+    return TenderUpdatesOut(
+        tender_id=tender_id,
+        recheck_required=recheck_required or changed_count > 0,
+        out_of_date_banner=banner,
+        latest_amendment_filename=latest_amendment,
+        diffs=diffs,
+        versions=[
+            TenderVersionSummaryOut(
+                version_id=v.id,
+                document_id=v.document_id,
+                filename=v.filename,
+                version_number=v.version_number,
+                document_category=v.document_category,
+                is_current=v.is_current,
+                requires_scan_review=v.requires_scan_review,
+                scan_confidence_score=v.scan_confidence_score,
+                created_at=v.created_at,
+            )
+            for v in versions
         ],
     )
 

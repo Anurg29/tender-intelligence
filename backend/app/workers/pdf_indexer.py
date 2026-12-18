@@ -93,6 +93,8 @@ def index_pdf_file_batched(
     ocr_fn: Callable[[bytes], str] | None = None,
     batch_size: int = 64,
     replaces_document_id: UUID | None = None,
+    document_category: str = "notice",
+    extracted_tender_summary: dict[str, Any] | None = None,
 ) -> tuple[DocumentRecord, int, int, bool]:
     """Store large PDF in object storage and index page chunks in memory-bounded batches.
 
@@ -124,6 +126,7 @@ def index_pdf_file_batched(
 
     page_count = 0
     indexed_chunks = 0
+    ocr_pages = 0
     with pymupdf.open(str(file_path)) as pdf:  # type: ignore[no-untyped-call]
         page_count = len(pdf)
         doc_rec, version_id = doc_repo.create_parsing_version(
@@ -136,6 +139,10 @@ def index_pdf_file_batched(
             storage_path=storage_path,
             parser_name="pymupdf-batched",
             page_count=page_count,
+            document_category=document_category,
+            scan_confidence_score=None,
+            requires_scan_review=False,
+            extracted_tender_summary=extracted_tender_summary,
         )
 
         pending_chunks: list[dict[str, Any]] = []
@@ -149,11 +156,14 @@ def index_pdf_file_batched(
                 )
                 page_text = collapse_whitespace(ocr_fn(pixmap.tobytes("png")))
                 extraction_method = "transformer_ocr"
+                ocr_pages += 1
             if not page_text:
                 continue
             page_chunks = _chunk_pages([(idx, page_text)], source_url=storage_path)
             for chunk in page_chunks:
                 chunk["metadata"]["extraction_method"] = extraction_method
+                if extraction_method != "text":
+                    chunk["metadata"]["requires_scan_review"] = True
             pending_chunks.extend(page_chunks)
             if len(pending_chunks) >= batch_size:
                 indexed_chunks += _flush_chunk_batch(
@@ -187,6 +197,9 @@ def index_pdf_file_batched(
             version_id=version_id,
             page_count=page_count,
         )
+        if ocr_pages > 0:
+            activated.requires_scan_review = True
+            activated.scan_confidence_score = 0.72
         if replaces_document_id is not None and replaces_document_id != doc_rec.id:
             doc_repo.retire_document(
                 organization_id=organization_id,

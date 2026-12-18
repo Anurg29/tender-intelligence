@@ -27,6 +27,10 @@ class DocumentRepositoryProtocol(Protocol):
         storage_path: str,
         parser_name: str,
         page_count: int,
+        document_category: str = "notice",
+        scan_confidence_score: float | None = None,
+        requires_scan_review: bool = False,
+        extracted_tender_summary: dict[str, Any] | None = None,
     ) -> tuple[DocumentRecord, UUID]: ...
 
     def append_chunk_batch(
@@ -61,8 +65,24 @@ class DocumentRepositoryProtocol(Protocol):
         self, organization_id: UUID, tender_id: UUID, *, limit: int = 250
     ) -> list[dict[str, Any]]: ...
 
+    def get_document_page_excerpt(
+        self,
+        organization_id: UUID,
+        document_id: UUID,
+        *,
+        page_number: int = 1,
+    ) -> dict[str, Any] | None: ...
 
-def _orm_to_doc(doc: Document, *, chunk_count: int = 0) -> DocumentRecord:
+
+def _orm_to_doc(
+    doc: Document,
+    *,
+    chunk_count: int = 0,
+    version_number: int = 1,
+    document_category: str = "notice",
+    scan_confidence_score: float | None = None,
+    requires_scan_review: bool = False,
+) -> DocumentRecord:
     return DocumentRecord(
         id=doc.id,
         organization_id=doc.organization_id,
@@ -75,6 +95,10 @@ def _orm_to_doc(doc: Document, *, chunk_count: int = 0) -> DocumentRecord:
         current_version_id=doc.current_version_id,
         created_at=doc.created_at,
         chunk_count=chunk_count,
+        version_number=version_number,
+        document_category=document_category,
+        scan_confidence_score=scan_confidence_score,
+        requires_scan_review=requires_scan_review,
     )
 
 
@@ -136,6 +160,10 @@ class SqlAlchemyDocumentRepository:
         storage_path: str,
         parser_name: str,
         page_count: int,
+        document_category: str = "notice",
+        scan_confidence_score: float | None = None,
+        requires_scan_review: bool = False,
+        extracted_tender_summary: dict[str, Any] | None = None,
     ) -> tuple[DocumentRecord, UUID]:
         doc = self._session.scalars(
             select(Document)
@@ -167,20 +195,34 @@ class SqlAlchemyDocumentRepository:
                 DocumentVersion.document_id == doc.id
             )
         )
+        next_ver_num = int(max_ver or 0) + 1
         ver = DocumentVersion(
             organization_id=organization_id,
             document_id=doc.id,
-            version_number=int(max_ver or 0) + 1,
+            version_number=next_ver_num,
             source_url=storage_path,
             parser_name=parser_name,
             parser_version="1.0",
             page_count=page_count,
-            status="parsing",
+            status="parsed",
+            document_category=document_category,
+            scan_confidence_score=scan_confidence_score,
+            requires_scan_review=requires_scan_review,
+            extracted_tender_summary=dict(extracted_tender_summary or {}),
             is_current=False,
         )
         self._session.add(ver)
         self._session.flush()
-        return _orm_to_doc(doc), ver.id
+        return (
+            _orm_to_doc(
+                doc,
+                version_number=next_ver_num,
+                document_category=document_category,
+                scan_confidence_score=scan_confidence_score,
+                requires_scan_review=requires_scan_review,
+            ),
+            ver.id,
+        )
 
     def append_chunk_batch(
         self,
@@ -258,7 +300,17 @@ class SqlAlchemyDocumentRepository:
                 DocumentChunk.is_current.is_(True),
             )
         )
-        return _orm_to_doc(doc, chunk_count=int(cnt or 0))
+        ver_row = self._session.scalars(
+            select(DocumentVersion).where(DocumentVersion.id == version_id)
+        ).first()
+        return _orm_to_doc(
+            doc,
+            chunk_count=int(cnt or 0),
+            version_number=ver_row.version_number if ver_row else 1,
+            document_category=ver_row.document_category if ver_row else "notice",
+            scan_confidence_score=ver_row.scan_confidence_score if ver_row else None,
+            requires_scan_review=ver_row.requires_scan_review if ver_row else False,
+        )
 
     def retire_document(
         self, *, organization_id: UUID, tender_id: UUID, document_id: UUID
@@ -310,6 +362,13 @@ class SqlAlchemyDocumentRepository:
             .group_by(DocumentChunk.document_version_id)
         ).all()
         counts = {row[0]: int(row[1]) for row in counts_rows if row[0] is not None}
+        ver_ids = [d.current_version_id for d in docs if d.current_version_id is not None]
+        ver_map: dict[UUID, DocumentVersion] = {}
+        if ver_ids:
+            ver_rows = self._session.scalars(
+                select(DocumentVersion).where(DocumentVersion.id.in_(ver_ids))
+            ).all()
+            ver_map = {v.id: v for v in ver_rows}
         return [
             _orm_to_doc(
                 doc,
@@ -318,9 +377,88 @@ class SqlAlchemyDocumentRepository:
                     if doc.current_version_id is not None
                     else 0
                 ),
+                version_number=(
+                    ver_map[doc.current_version_id].version_number
+                    if doc.current_version_id in ver_map
+                    else 1
+                ),
+                document_category=(
+                    ver_map[doc.current_version_id].document_category
+                    if doc.current_version_id in ver_map
+                    else "notice"
+                ),
+                scan_confidence_score=(
+                    ver_map[doc.current_version_id].scan_confidence_score
+                    if doc.current_version_id in ver_map
+                    else None
+                ),
+                requires_scan_review=(
+                    ver_map[doc.current_version_id].requires_scan_review
+                    if doc.current_version_id in ver_map
+                    else False
+                ),
             )
             for doc in docs
         ]
+
+    def get_document_page_excerpt(
+        self,
+        organization_id: UUID,
+        document_id: UUID,
+        *,
+        page_number: int = 1,
+    ) -> dict[str, Any] | None:
+        doc = self._session.scalars(
+            select(Document).where(
+                Document.organization_id == organization_id,
+                Document.id == document_id,
+            )
+        ).first()
+        if not doc:
+            return None
+        ver: DocumentVersion | None = None
+        if doc.current_version_id is not None:
+            ver = self._session.scalars(
+                select(DocumentVersion).where(DocumentVersion.id == doc.current_version_id)
+            ).first()
+        if ver is None:
+            ver = self._session.scalars(
+                select(DocumentVersion)
+                .where(DocumentVersion.document_id == doc.id)
+                .order_by(DocumentVersion.version_number.desc())
+            ).first()
+
+        stmt = (
+            select(DocumentChunk)
+            .where(
+                DocumentChunk.organization_id == organization_id,
+                DocumentChunk.page_number == page_number,
+            )
+            .order_by(DocumentChunk.created_at.asc())
+        )
+        if ver is not None:
+            stmt = stmt.where(DocumentChunk.document_version_id == ver.id)
+        else:
+            stmt = stmt.where(DocumentChunk.tender_id == doc.tender_id)
+        chunk_rows = list(self._session.scalars(stmt).all())
+        sections = [
+            str(ch.section_path)
+            for ch in chunk_rows
+            if ch.section_path
+        ]
+        unique_sections = list(dict.fromkeys(sections))
+        page_text = "\n\n".join(ch.content for ch in chunk_rows if ch.content)
+        return {
+            "document_id": doc.id,
+            "filename": doc.filename,
+            "version_number": ver.version_number if ver else 1,
+            "document_category": ver.document_category if ver else "notice",
+            "page_number": page_number,
+            "requires_scan_review": ver.requires_scan_review if ver else False,
+            "scan_confidence_score": ver.scan_confidence_score if ver else None,
+            "sections": unique_sections,
+            "page_text": page_text,
+        }
 
     def list_tender_chunks(
         self, organization_id: UUID, tender_id: UUID, *, limit: int = 250

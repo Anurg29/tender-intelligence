@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import or_, select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from app.db.models import Portal, Tender
+from app.db.models import ActivityLog, Portal, Tender
 from app.domain.models import PortalRecord, TenderRecord
 from app.domain.rules import decode_tender_cursor, encode_tender_cursor
 
@@ -63,6 +63,11 @@ class TenderRepositoryProtocol(Protocol):
         portal_slug: str | None = None,
         category: str | None = None,
         location_state: str | None = None,
+        location_city: str | None = None,
+        q: str | None = None,
+        saved_only: bool | None = None,
+        user_id: UUID | None = None,
+        sort: str = "recent",
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
@@ -100,7 +105,7 @@ def _orm_to_tender(row: Tender) -> TenderRecord:
         location_city=row.location_city,
         estimated_value_inr=row.estimated_value_inr,
         emd_amount_inr=row.emd_amount_inr,
-        is_msme_exempt=bool(row.is_msme_exempt),
+        is_msme_exempt=row.is_msme_exempt,
         title=row.title,
         issuing_authority=row.issuing_authority,
         reference_number=row.reference_number,
@@ -295,13 +300,18 @@ class SqlAlchemyTenderRepository:
         portal_slug: str | None = None,
         category: str | None = None,
         location_state: str | None = None,
+        location_city: str | None = None,
+        q: str | None = None,
+        saved_only: bool | None = None,
+        user_id: UUID | None = None,
+        sort: str = "recent",
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
-        """Keyset-paginated tender listing with category and MSME filters."""
+        """Keyset-paginated tender listing with search, shortlist, category and MSME filters."""
         stmt = select(Tender).where(Tender.organization_id == organization_id)
         if status:
             stmt = stmt.where(Tender.status == status)
@@ -311,6 +321,43 @@ class SqlAlchemyTenderRepository:
             stmt = stmt.where(Tender.category == category)
         if location_state:
             stmt = stmt.where(Tender.location_state == location_state)
+        if location_city:
+            stmt = stmt.where(Tender.location_city.ilike(f"%{location_city.strip()}%"))
+        if q and q.strip():
+            term = f"%{q.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Tender.title.ilike(term),
+                    Tender.reference_number.ilike(term),
+                    Tender.issuing_authority.ilike(term),
+                    Tender.location_city.ilike(term),
+                    Tender.location_state.ilike(term),
+                )
+            )
+        if saved_only:
+            saved_actions = ("tender.saved", "tender.dismissed")
+            latest_saved_stmt = (
+                select(
+                    ActivityLog.tender_id.label("tid"),
+                    func.max(ActivityLog.created_at).label("max_ts"),
+                )
+                .where(
+                    ActivityLog.organization_id == organization_id,
+                    ActivityLog.tender_id.is_not(None),
+                    ActivityLog.action.in_(saved_actions),
+                )
+            )
+            if user_id is not None:
+                latest_saved_stmt = latest_saved_stmt.where(ActivityLog.user_id == user_id)
+            latest_saved_subq = latest_saved_stmt.group_by(ActivityLog.tender_id).subquery()
+
+            active_saved_ids = select(ActivityLog.tender_id).join(
+                latest_saved_subq,
+                (ActivityLog.tender_id == latest_saved_subq.c.tid)
+                & (ActivityLog.created_at == latest_saved_subq.c.max_ts),
+            ).where(ActivityLog.action == "tender.saved")
+            stmt = stmt.where(Tender.id.in_(active_saved_ids))
+
         if msme_exempt is not None:
             stmt = stmt.where(Tender.is_msme_exempt.is_(msme_exempt))
         if max_emd_inr is not None:
@@ -324,6 +371,16 @@ class SqlAlchemyTenderRepository:
                     Tender.estimated_value_inr <= max_value_inr,
                 )
             )
+        if sort == "closing_soon":
+            stmt = stmt.order_by(
+                Tender.deadline_at.asc().nullslast(),
+                Tender.last_crawled_at.desc(),
+                Tender.id.desc(),
+            ).limit(limit + 1)
+            rows = list(self._session.scalars(stmt).all())
+            has_more = len(rows) > limit
+            return [_orm_to_tender(r) for r in rows[:limit]], None, has_more
+
         if cursor:
             cursor_ts, cursor_id = decode_tender_cursor(cursor)
             stmt = stmt.where(tuple_(Tender.last_crawled_at, Tender.id) < (cursor_ts, cursor_id))

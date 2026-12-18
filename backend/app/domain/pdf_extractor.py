@@ -71,6 +71,12 @@ _DEADLINE_SECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_TURNOVER_RE = re.compile(
+    r"(?:minimum\s+(?:average\s+)?annual\s+turnover|annual\s+turnover(?:\s+of)?)\D{0,40}?"
+    r"(?:inr|rs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(lakhs?|lacs?|crores?|cr)?",
+    re.IGNORECASE,
+)
+
 _DATE_FORMATS = (
     "%d-%m-%Y",
     "%d/%m/%Y",
@@ -141,9 +147,21 @@ class ExtractedPdfMetadata:
     category: str
     estimated_value_inr: int | None
     emd_amount_inr: int | None
+    min_turnover_inr: int | None
     is_msme_exempt: bool
     deadline_at: datetime | None
+    document_category: Literal["notice", "corrigendum", "annexure", "boq"]
     requirements: list[ExtractedRequirement]
+
+    def to_snapshot(self) -> dict[str, Any]:
+        return {
+            "title": self.title,
+            "estimated_value_inr": self.estimated_value_inr,
+            "emd_amount_inr": self.emd_amount_inr,
+            "min_turnover_inr": self.min_turnover_inr,
+            "is_msme_exempt": self.is_msme_exempt,
+            "deadline_at": self.deadline_at.isoformat() if self.deadline_at else None,
+        }
 
 
 def _parse_deadline(raw_text: str) -> datetime | None:
@@ -275,6 +293,20 @@ def extract_tender_metadata_from_pdf(
     ref_number = normalize_tender_reference(raw_ref, synthetic_url, title)
 
     msme = extract_msme_signals(combined_text)
+    turnover_match = _TURNOVER_RE.search(combined_text)
+    min_turnover: int | None = None
+    if turnover_match:
+        from app.domain.categorizer import _parse_inr_amount
+
+        min_turnover = _parse_inr_amount(turnover_match.group(1), turnover_match.group(2))
+
+    lowered_doc = f"{filename} {combined_text[:1200]}".lower()
+    doc_cat: Literal["notice", "corrigendum", "annexure", "boq"] = "notice"
+    if any(k in lowered_doc for k in ("corrigendum", "amendment", "addendum")):
+        doc_cat = "corrigendum"
+    elif "boq" in lowered_doc or "bill of quantities" in lowered_doc:
+        doc_cat = "boq"
+
     category = classify_tender_category(title, combined_text, category_keywords=category_keywords)
     requirements = extract_requirements_from_pages(pages)
 
@@ -286,7 +318,9 @@ def extract_tender_metadata_from_pdf(
         category=category,
         estimated_value_inr=msme.estimated_value_inr,
         emd_amount_inr=msme.emd_amount_inr,
+        min_turnover_inr=min_turnover,
         is_msme_exempt=msme.is_msme_exempt,
         deadline_at=_parse_deadline(combined_text[:8000]),
+        document_category=doc_cat,
         requirements=requirements,
     )

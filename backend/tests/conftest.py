@@ -13,10 +13,14 @@ from app.domain.categorizer import DEFAULT_CATEGORY_SEEDS
 from app.domain.models import (
     BidPacketRecord,
     CategoryMasterRecord,
+    CompanyCertificateRecord,
     CrawlJobRecord,
     DocumentRecord,
+    DocumentVersionRecord,
     OrganizationRecord,
     PortalRecord,
+    SavedTenderSearchRecord,
+    TenderBidDecisionRecord,
     TenderRecord,
     UserRecord,
     WebsiteLinkRecord,
@@ -315,12 +319,36 @@ class InMemoryTenderRepository:
         portal_slug: str | None = None,
         category: str | None = None,
         location_state: str | None = None,
+        location_city: str | None = None,
+        q: str | None = None,
+        saved_only: bool | None = None,
+        user_id: UUID | None = None,
+        sort: str = "recent",
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
+        saved_ids: set[UUID] | None = None
+        ing_repo = getattr(self, "_ingestion_repo", None)
+        if saved_only:
+            saved_ids = set()
+            if ing_repo is not None:
+                latest_state: dict[UUID, str] = {}
+                for log in ing_repo.activity_logs:
+                    if log.get("organization_id") != organization_id:
+                        continue
+                    if user_id is not None and log.get("user_id") != user_id:
+                        continue
+                    tid = log.get("tender_id")
+                    act = log.get("action")
+                    if tid is not None and act in ("tender.saved", "tender.dismissed"):
+                        latest_state[tid] = str(act)
+                saved_ids = {tid for tid, act in latest_state.items() if act == "tender.saved"}
+
+        q_l = q.strip().lower() if q and q.strip() else ""
+        city_l = location_city.strip().lower() if location_city and location_city.strip() else ""
         rows = [
             t
             for t in self.tenders.values()
@@ -329,6 +357,16 @@ class InMemoryTenderRepository:
             and (portal_slug is None or t.portal_slug == portal_slug)
             and (category is None or t.category == category)
             and (location_state is None or t.location_state == location_state)
+            and (not city_l or city_l in (t.location_city or "").lower())
+            and (
+                not q_l
+                or q_l in t.title.lower()
+                or q_l in t.reference_number.lower()
+                or q_l in (t.issuing_authority or "").lower()
+                or q_l in (t.location_city or "").lower()
+                or q_l in (t.location_state or "").lower()
+            )
+            and (saved_ids is None or t.id in saved_ids)
             and (msme_exempt is None or t.is_msme_exempt is msme_exempt)
             and (max_emd_inr is None or t.emd_amount_inr is None or t.emd_amount_inr <= max_emd_inr)
             and (
@@ -337,6 +375,16 @@ class InMemoryTenderRepository:
                 or t.estimated_value_inr <= max_value_inr
             )
         ]
+        if sort == "closing_soon":
+            rows.sort(
+                key=lambda r: (
+                    r.deadline_at is None,
+                    r.deadline_at or datetime.max.replace(tzinfo=UTC),
+                )
+            )
+            has_more = len(rows) > limit
+            return rows[:limit], None, has_more
+
         rows.sort(key=lambda r: (r.last_crawled_at, r.id), reverse=True)
         if cursor:
             cursor_ts, cursor_id = decode_tender_cursor(cursor)
@@ -955,6 +1003,7 @@ class InMemoryDocumentRepository:
 
     def __init__(self) -> None:
         self.documents: dict[UUID, DocumentRecord] = {}
+        self.versions: dict[UUID, DocumentVersionRecord] = {}
         self.version_owner: dict[UUID, UUID] = {}
         self.chunks: list[dict[str, Any]] = []
 
@@ -988,10 +1037,15 @@ class InMemoryDocumentRepository:
         storage_path: str,
         parser_name: str,
         page_count: int,
+        document_category: str = "notice",
+        scan_confidence_score: float | None = None,
+        requires_scan_review: bool = False,
+        extracted_tender_summary: dict[str, Any] | None = None,
     ) -> tuple[DocumentRecord, UUID]:
-        _ = (parser_name, page_count)
+        _ = parser_name
         existing = self.get_document_by_sha(organization_id, tender_id, sha256)
         ver_id = uuid4()
+        now = datetime.now(UTC)
         if existing is None:
             existing = DocumentRecord(
                 id=uuid4(),
@@ -1003,13 +1057,44 @@ class InMemoryDocumentRepository:
                 sha256=sha256,
                 storage_path=storage_path,
                 current_version_id=None,
-                created_at=datetime.now(UTC),
+                created_at=now,
                 chunk_count=0,
+                version_number=1,
+                document_category=document_category,
+                scan_confidence_score=scan_confidence_score,
+                requires_scan_review=requires_scan_review,
             )
             self.documents[existing.id] = existing
         else:
             existing.storage_path = storage_path
+            existing.filename = filename
+        next_ver_num = (
+            max(
+                (v.version_number for v in self.versions.values() if v.document_id == existing.id),
+                default=0,
+            )
+            + 1
+        )
+        existing.version_number = next_ver_num
+        existing.document_category = document_category
+        existing.scan_confidence_score = scan_confidence_score
+        existing.requires_scan_review = requires_scan_review
         self.version_owner[ver_id] = existing.id
+        self.versions[ver_id] = DocumentVersionRecord(
+            id=ver_id,
+            organization_id=organization_id,
+            document_id=existing.id,
+            filename=existing.filename,
+            version_number=next_ver_num,
+            document_category=document_category,
+            page_count=page_count,
+            status="parsed",
+            is_current=False,
+            requires_scan_review=requires_scan_review,
+            scan_confidence_score=scan_confidence_score,
+            extracted_tender_summary=dict(extracted_tender_summary or {}),
+            created_at=now,
+        )
         return existing, ver_id
 
     def append_chunk_batch(
@@ -1050,6 +1135,11 @@ class InMemoryDocumentRepository:
         for ch in self.chunks:
             if self.version_owner[ch["document_version_id"]] == document_id:
                 ch["is_current"] = ch["document_version_id"] == version_id
+        for ver in self.versions.values():
+            if ver.document_id == document_id:
+                ver.is_current = ver.id == version_id
+                if ver.id == version_id:
+                    ver.page_count = page_count
         doc = self.documents[document_id]
         doc.current_version_id = version_id
         doc.chunk_count = sum(
@@ -1090,6 +1180,251 @@ class InMemoryDocumentRepository:
             and ch["is_current"]
         ]
         return rows[:limit]
+
+    def get_document_page_excerpt(
+        self,
+        organization_id: UUID,
+        document_id: UUID,
+        *,
+        page_number: int = 1,
+    ) -> dict[str, Any] | None:
+        doc = self.get_document(organization_id, document_id)
+        if doc is None:
+            return None
+        ver = self.versions.get(doc.current_version_id) if doc.current_version_id else None
+        rows = [
+            ch
+            for ch in self.chunks
+            if ch["organization_id"] == organization_id
+            and int(ch["page_number"]) == page_number
+            and (
+                ch["document_version_id"] == doc.current_version_id
+                if doc.current_version_id is not None
+                else ch["tender_id"] == doc.tender_id
+            )
+        ]
+        sections = list(
+            dict.fromkeys(str(ch["section_path"]) for ch in rows if ch.get("section_path"))
+        )
+        return {
+            "document_id": doc.id,
+            "filename": doc.filename,
+            "version_number": ver.version_number if ver else doc.version_number,
+            "document_category": ver.document_category if ver else doc.document_category,
+            "page_number": page_number,
+            "requires_scan_review": (
+                ver.requires_scan_review if ver else doc.requires_scan_review
+            ),
+            "scan_confidence_score": (
+                ver.scan_confidence_score if ver else doc.scan_confidence_score
+            ),
+            "sections": sections,
+            "page_text": "\n\n".join(str(ch["content"]) for ch in rows if ch.get("content")),
+        }
+
+
+class InMemoryWorkflowRepository:
+    """In-memory test double for decisions, company certificates, saved searches & version diffs."""
+
+    def __init__(self, doc_repo: InMemoryDocumentRepository | None = None) -> None:
+        self._doc_repo = doc_repo
+        self.decisions: dict[tuple[UUID, UUID], TenderBidDecisionRecord] = {}
+        self.certificates: dict[UUID, CompanyCertificateRecord] = {}
+        self.saved_searches: dict[UUID, SavedTenderSearchRecord] = {}
+
+    def upsert_decision(
+        self,
+        *,
+        organization_id: UUID,
+        tender_id: UUID,
+        decided_by_user_id: UUID | None,
+        bid_decision: str,
+        decision_reason: str,
+        portal_deadline_verified: bool,
+        reviewed_document_version_id: UUID | None = None,
+    ) -> TenderBidDecisionRecord:
+        now = datetime.now(UTC)
+        key = (organization_id, tender_id)
+        existing = self.decisions.get(key)
+        if existing is not None:
+            existing.bid_decision = bid_decision
+            existing.decision_reason = decision_reason
+            existing.portal_deadline_verified = portal_deadline_verified
+            existing.recheck_required = False
+            if reviewed_document_version_id is not None:
+                existing.reviewed_document_version_id = reviewed_document_version_id
+            existing.decided_by_user_id = decided_by_user_id
+            existing.updated_at = now
+            return existing
+        rec = TenderBidDecisionRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            tender_id=tender_id,
+            decided_by_user_id=decided_by_user_id,
+            bid_decision=bid_decision,
+            decision_reason=decision_reason,
+            portal_deadline_verified=portal_deadline_verified,
+            recheck_required=False,
+            reviewed_document_version_id=reviewed_document_version_id,
+            created_at=now,
+            updated_at=now,
+        )
+        self.decisions[key] = rec
+        return rec
+
+    def get_decision(
+        self, organization_id: UUID, tender_id: UUID
+    ) -> TenderBidDecisionRecord | None:
+        return self.decisions.get((organization_id, tender_id))
+
+    def list_recheck_decisions(self, organization_id: UUID) -> list[TenderBidDecisionRecord]:
+        return [
+            d
+            for d in self.decisions.values()
+            if d.organization_id == organization_id and d.recheck_required
+        ]
+
+    def mark_tender_recheck_required(self, organization_id: UUID, tender_id: UUID) -> None:
+        rec = self.decisions.get((organization_id, tender_id))
+        if rec is not None:
+            rec.recheck_required = True
+            rec.updated_at = datetime.now(UTC)
+
+    def clear_tender_recheck_required(
+        self,
+        organization_id: UUID,
+        tender_id: UUID,
+        *,
+        reviewed_document_version_id: UUID | None = None,
+    ) -> None:
+        rec = self.decisions.get((organization_id, tender_id))
+        if rec is not None:
+            rec.recheck_required = False
+            if reviewed_document_version_id is not None:
+                rec.reviewed_document_version_id = reviewed_document_version_id
+            rec.updated_at = datetime.now(UTC)
+
+    def create_certificate(
+        self,
+        *,
+        organization_id: UUID,
+        uploaded_by_user_id: UUID | None,
+        certificate_type: str,
+        certificate_title: str,
+        file_name: str,
+        file_type: str,
+        file_checksum: str,
+        file_path: str,
+        verification_status: str = "verified",
+        review_notes: str | None = None,
+        expires_at: datetime | None = None,
+    ) -> CompanyCertificateRecord:
+        now = datetime.now(UTC)
+        rec = CompanyCertificateRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            uploaded_by_user_id=uploaded_by_user_id,
+            certificate_type=certificate_type,
+            certificate_title=certificate_title,
+            file_name=file_name,
+            file_type=file_type,
+            file_checksum=file_checksum,
+            file_path=file_path,
+            verification_status=verification_status,
+            review_notes=review_notes,
+            expires_at=expires_at,
+            created_at=now,
+            updated_at=now,
+        )
+        self.certificates[rec.id] = rec
+        return rec
+
+    def list_certificates(self, organization_id: UUID) -> list[CompanyCertificateRecord]:
+        return sorted(
+            [c for c in self.certificates.values() if c.organization_id == organization_id],
+            key=lambda c: c.created_at,
+            reverse=True,
+        )
+
+    def get_certificate(
+        self, organization_id: UUID, certificate_id: UUID
+    ) -> CompanyCertificateRecord | None:
+        rec = self.certificates.get(certificate_id)
+        return rec if rec and rec.organization_id == organization_id else None
+
+    def update_certificate_status(
+        self,
+        organization_id: UUID,
+        certificate_id: UUID,
+        *,
+        verification_status: str,
+        review_notes: str | None = None,
+    ) -> CompanyCertificateRecord | None:
+        rec = self.get_certificate(organization_id, certificate_id)
+        if rec is None:
+            return None
+        rec.verification_status = verification_status
+        if review_notes is not None:
+            rec.review_notes = review_notes
+        rec.updated_at = datetime.now(UTC)
+        return rec
+
+    def delete_certificate(self, organization_id: UUID, certificate_id: UUID) -> bool:
+        rec = self.get_certificate(organization_id, certificate_id)
+        if rec is None:
+            return False
+        del self.certificates[certificate_id]
+        return True
+
+    def create_saved_search(
+        self,
+        *,
+        organization_id: UUID,
+        user_id: UUID | None,
+        search_name: str,
+        search_filters: dict[str, Any],
+        alerts_enabled: bool = True,
+    ) -> SavedTenderSearchRecord:
+        rec = SavedTenderSearchRecord(
+            id=uuid4(),
+            organization_id=organization_id,
+            user_id=user_id,
+            search_name=search_name,
+            search_filters=dict(search_filters),
+            alerts_enabled=alerts_enabled,
+            created_at=datetime.now(UTC),
+        )
+        self.saved_searches[rec.id] = rec
+        return rec
+
+    def list_saved_searches(self, organization_id: UUID) -> list[SavedTenderSearchRecord]:
+        return sorted(
+            [s for s in self.saved_searches.values() if s.organization_id == organization_id],
+            key=lambda s: s.created_at,
+            reverse=True,
+        )
+
+    def delete_saved_search(self, organization_id: UUID, search_id: UUID) -> bool:
+        rec = self.saved_searches.get(search_id)
+        if rec is None or rec.organization_id != organization_id:
+            return False
+        del self.saved_searches[search_id]
+        return True
+
+    def list_tender_versions(
+        self, organization_id: UUID, tender_id: UUID
+    ) -> list[DocumentVersionRecord]:
+        if self._doc_repo is None:
+            return []
+        tender_doc_ids = {
+            d.id
+            for d in self._doc_repo.documents.values()
+            if d.organization_id == organization_id and d.tender_id == tender_id
+        }
+        return sorted(
+            [v for v in self._doc_repo.versions.values() if v.document_id in tender_doc_ids],
+            key=lambda v: (v.created_at, v.version_number),
+        )
 
 
 class InMemoryBidRepository:
@@ -1216,6 +1551,7 @@ def test_client(tmp_path: Path) -> Iterator[TestClient]:
     auth_repo = InMemoryAuthRepository()
     tender_repo = InMemoryTenderRepository()
     ingestion_repo = InMemoryIngestionRepository()
+    tender_repo._ingestion_repo = ingestion_repo  # type: ignore[attr-defined]
     app.state.auth_repo = auth_repo
     app.state.org_repo = InMemoryOrgRepository(auth_repo)
     app.state.tender_repo = tender_repo
@@ -1225,11 +1561,15 @@ def test_client(tmp_path: Path) -> Iterator[TestClient]:
     app.state.category_repo = InMemoryCategoryRepository()
     doc_repo = InMemoryDocumentRepository()
     app.state.document_repo = doc_repo
+    app.state.workflow_repo = InMemoryWorkflowRepository(doc_repo)
     app.state.bid_repo = InMemoryBidRepository()
     app.state.vector_repo = InMemoryVectorRepository(doc_repo)
+    def _test_embed(texts: list[str]) -> list[list[float]]:
+        return [[0.01] * 768 for _ in texts]
+
     app.state.object_storage = LocalDiskObjectStorage(tmp_path / "storage")
-    app.state.embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
-    app.state.query_embed_fn = lambda texts: [[0.01] * 768 for _ in texts]
+    app.state.embed_fn = _test_embed
+    app.state.query_embed_fn = _test_embed
     app.state.http_client = SafeHttpClient(resolver=public_dns_resolver)
     with TestClient(app) as client:
         yield client

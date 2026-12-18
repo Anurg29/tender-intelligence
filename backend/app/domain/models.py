@@ -168,6 +168,27 @@ class DocumentRecord:
     current_version_id: UUID | None
     created_at: datetime
     chunk_count: int = 0
+    version_number: int = 1
+    document_category: str = "notice"
+    scan_confidence_score: float | None = None
+    requires_scan_review: bool = False
+
+
+@dataclass(slots=True)
+class DocumentVersionRecord:
+    id: UUID
+    organization_id: UUID
+    document_id: UUID
+    filename: str
+    version_number: int
+    document_category: str
+    page_count: int
+    status: str
+    is_current: bool
+    requires_scan_review: bool
+    scan_confidence_score: float | None
+    extracted_tender_summary: dict[str, Any]
+    created_at: datetime
 
 
 @dataclass(slots=True)
@@ -183,3 +204,47 @@ class BidPacketRecord:
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(slots=True)
+class TenderBidDecisionRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID
+    decided_by_user_id: UUID | None
+    bid_decision: str
+    decision_reason: str
+    portal_deadline_verified: bool
+    recheck_required: bool
+    reviewed_document_version_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class CompanyCertificateRecord:
+    id: UUID
+    organization_id: UUID
+    uploaded_by_user_id: UUID | None
+    certificate_type: str
+    certificate_title: str
+    file_name: str
+    file_type: str
+    file_checksum: str
+    file_path: str
+    verification_status: str
+    review_notes: str | None
+    expires_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class SavedTenderSearchRecord:
+    id: UUID
+    organization_id: UUID
+    user_id: UUID | None
+    search_name: str
+    search_filters: dict[str, Any]
+    alerts_enabled: bool
+    created_at: datetime

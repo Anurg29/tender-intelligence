@@ -27,16 +27,17 @@ from app.api.v1.deps import (
     get_object_storage,
     get_ocr_fn,
     get_optional_category_repo,
+    get_optional_workflow_repo,
     get_org_repo,
     get_tender_repo,
 )
+from app.api.v1.helpers import build_eligibility_out, to_tender_out
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
 from app.domain.bid_builder import (
     build_bid_packet_sections,
     extract_required_documents_from_chunks,
 )
-from app.domain.eligibility import evaluate_tender_eligibility
 from app.domain.models import DocumentRecord
 from app.domain.pdf_extractor import extract_tender_metadata_from_pdf
 from app.rag.embedder import EmbedFn
@@ -47,7 +48,7 @@ from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.org_repo import OrganizationRepositoryProtocol
 from app.repositories.tender_repo import TenderRepositoryProtocol
 from app.repositories.vector_repo import VectorChunkMatch
-from app.schemas.alerts import EligibilityCheckOut, TenderEligibilityOut
+from app.repositories.workflow_repo import WorkflowRepositoryProtocol
 from app.schemas.bid import BidPacketOut, ChecklistItemOut
 from app.schemas.document import (
     AnalyzeUploadResultOut,
@@ -58,7 +59,7 @@ from app.schemas.document import (
     SignedUploadRequest,
 )
 from app.schemas.rag import ComplianceRuleOut
-from app.schemas.tender import TenderOut
+from app.schemas.workflow import DocumentCategory, DocumentExcerptOut
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 from app.workers.pdf_indexer import (
     NoExtractableTextError,
@@ -82,6 +83,10 @@ def _to_doc_out(rec: DocumentRecord) -> DocumentOut:
         storage_path=rec.storage_path,
         current_version_id=rec.current_version_id,
         chunk_count=rec.chunk_count,
+        version_number=rec.version_number,
+        document_category=rec.document_category,
+        scan_confidence_score=rec.scan_confidence_score,
+        requires_scan_review=rec.requires_scan_review,
         created_at=rec.created_at,
     )
 
@@ -125,10 +130,14 @@ def upload_and_index_pdf(
     tender_id: UUID = Form(...),  # noqa: B008
     file: UploadFile = File(...),  # noqa: B008
     replaces_document_id: UUID | None = Form(default=None),  # noqa: B008
+    document_category: DocumentCategory = Form(default="notice"),  # noqa: B008
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    workflow_repo: WorkflowRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_workflow_repo
+    ),
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
     embed_fn: EmbedFn = Depends(get_embed_fn),  # noqa: B008
@@ -165,6 +174,16 @@ def upload_and_index_pdf(
             max_bytes=settings.max_pdf_upload_bytes,
             suffix=".pdf",
         )
+        extracted = extract_tender_metadata_from_pdf(
+            file_path=tmp_path,
+            filename=filename,
+            sha256=sha256,
+        )
+        resolved_category = (
+            "corrigendum"
+            if document_category == "corrigendum" or extracted.document_category == "corrigendum"
+            else document_category
+        )
         doc_rec, pages_parsed, chunks_indexed, dedup = index_pdf_file_batched(
             organization_id=auth.organization_id,
             tender_id=tender_id,
@@ -179,7 +198,13 @@ def upload_and_index_pdf(
             ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
             replaces_document_id=replaces_document_id,
+            document_category=resolved_category,
+            extracted_tender_summary=extracted.to_snapshot(),
         )
+        if workflow_repo is not None and (
+            resolved_category == "corrigendum" or replaces_document_id is not None
+        ):
+            workflow_repo.mark_tender_recheck_required(auth.organization_id, tender_id)
         ingestion_repo.log_activity(
             organization_id=auth.organization_id,
             user_id=auth.user_id,
@@ -190,6 +215,7 @@ def upload_and_index_pdf(
             details={
                 "filename": doc_rec.filename,
                 "storage_path": doc_rec.storage_path,
+                "document_category": resolved_category,
                 "pages_parsed": pages_parsed,
                 "chunks_indexed": chunks_indexed,
                 "deduplicated": dedup,
@@ -234,6 +260,9 @@ def upload_and_analyze_tender_pdf(
     ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
     category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
         get_optional_category_repo
+    ),
+    workflow_repo: WorkflowRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_workflow_repo
     ),
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
@@ -312,25 +341,17 @@ def upload_and_analyze_tender_pdf(
             embed_fn=embed_fn,
             ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
+            document_category=extracted.document_category,
+            extracted_tender_summary=extracted.to_snapshot(),
         )
 
-        eligibility_report = evaluate_tender_eligibility(tender=tender, org=org)
-        eligibility_out = TenderEligibilityOut(
-            tender_id=tender.id,
-            organization_tier=org.organization_tier,
-            overall_score=eligibility_report.overall_score,
-            eligible=eligibility_report.eligible,
-            summary=eligibility_report.summary,
-            checks=[
-                EligibilityCheckOut(
-                    code=c.code,
-                    label=c.label,
-                    status=c.status,
-                    detail=c.detail,
-                    weight=c.weight,
-                )
-                for c in eligibility_report.checks
-            ],
+        certs = workflow_repo.list_certificates(auth.organization_id) if workflow_repo else []
+        eligibility_out = build_eligibility_out(
+            tender=tender,
+            org=org,
+            certificates=certs,
+            extracted_min_turnover_inr=extracted.min_turnover_inr,
+            based_on_documents=[doc_rec.filename],
         )
 
         chunks = doc_repo.list_tender_chunks(auth.organization_id, tender.id, limit=250)
@@ -423,31 +444,7 @@ def upload_and_analyze_tender_pdf(
         )
 
         return AnalyzeUploadResultOut(
-            tender=TenderOut(
-                id=tender.id,
-                organization_id=tender.organization_id,
-                portal_id=tender.portal_id,
-                created_by_user_id=tender.created_by_user_id,
-                portal_slug=tender.portal_slug,
-                category=tender.category,
-                location_state=tender.location_state,
-                location_city=tender.location_city,
-                estimated_value_inr=tender.estimated_value_inr,
-                emd_amount_inr=tender.emd_amount_inr,
-                is_msme_exempt=tender.is_msme_exempt,
-                title=tender.title,
-                issuing_authority=tender.issuing_authority,
-                reference_number=tender.reference_number,
-                tender_url=tender.tender_url,
-                published_at=tender.published_at,
-                deadline_at=tender.deadline_at,
-                status=tender.status,
-                extra_data=tender.extra_data,
-                first_seen_at=tender.first_seen_at,
-                last_crawled_at=tender.last_crawled_at,
-                created_at=tender.created_at,
-                updated_at=tender.updated_at,
-            ),
+            tender=to_tender_out(tender),
             document=_to_doc_out(doc_rec),
             eligibility=eligibility_out,
             bid_packet=bid_out,
@@ -488,6 +485,24 @@ def upload_and_analyze_tender_pdf(
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+@router.get("/{document_id}/excerpt", response_model=DocumentExcerptOut)
+def get_document_page_excerpt(
+    document_id: UUID,
+    page: int = Query(default=1, ge=1),  # noqa: B008
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    doc_repo: DocumentRepositoryProtocol = Depends(get_document_repo),  # noqa: B008
+) -> DocumentExcerptOut:
+    """Return page text, section headings, and scan-review flags for the Source Viewer."""
+    excerpt = doc_repo.get_document_page_excerpt(
+        auth.organization_id,
+        document_id,
+        page_number=page,
+    )
+    if excerpt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    return DocumentExcerptOut(**excerpt)
 
 
 @router.get("/{document_id}/download")
