@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: tender-intelligence-api
+    runtime: python
+    region: singapore
+    plan: free
+    branch: main
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install .
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: APP_ENV
+        value: production
+      - key: APP_NAME
+        value: Tender Intelligence API
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ALLOW_DEV_AUTH_BYPASS
+        value: "false"
+      - key: LLM_PROVIDER
+        value: auto
+      - key: ENABLE_TRANSFORMER_OCR
+        value: "false"
+      - key: ALLOWED_ORIGINS
+        value: http://localhost:5173,http://localhost:3000
+      # Required secrets — enter these in the Render Blueprint prompt or Environment tab:
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      # Optional keys you can add in Render Dashboard -> Environment when needed:
+      # - SUPABASE_URL
+      # - SUPABASE_SERVICE_ROLE_KEY
+      # - SUPABASE_STORAGE_BUCKET (default: tender-documents)
+      # - GROQ_API_KEY
+      # - GEMINI_API_KEY
