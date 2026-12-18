@@ -80,3 +80,29 @@ class UserProfileUpdate(BaseModel):
     job_title: str | None = Field(default=None, max_length=160)
     preferred_language: str | None = Field(default=None, min_length=2, max_length=10)
     notification_preferences: dict[str, bool] | None = None
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return _normalize_email(v)
+
+
+class ForgotPasswordResponse(BaseModel):
+    status: str = "ok"
+    message: str
+    reset_token: str | None = None
+    expires_in_minutes: int = 30
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetPasswordResponse(BaseModel):
+    status: str = "ok"
+    message: str

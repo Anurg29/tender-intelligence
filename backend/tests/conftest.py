@@ -50,6 +50,7 @@ class InMemoryAuthRepository:
         self.users: dict[UUID, UserRecord] = {}
         self.organizations: dict[UUID, OrganizationRecord] = {}
         self.refresh_tokens: dict[str, tuple[UUID, datetime, bool]] = {}
+        self.reset_tokens: dict[str, tuple[UUID, datetime, bool]] = {}
 
     def ensure_org(self, org_id: UUID, name: str = "Test Organization") -> OrganizationRecord:
         if org_id not in self.organizations:
@@ -162,6 +163,34 @@ class InMemoryAuthRepository:
             return None
         self.refresh_tokens[token_hash] = (stored[0], stored[1], True)
         self.refresh_tokens[replacement_hash] = (user.id, replacement_expires_at, False)
+        return user
+
+    def create_password_reset_token(
+        self, *, email: str, token_hash: str, expires_at: datetime
+    ) -> UserRecord | None:
+        user = self.get_user_by_email(email)
+        if user is None or not user.is_active:
+            return None
+        self.reset_tokens[token_hash] = (user.id, expires_at, False)
+        return user
+
+    def reset_password_with_token(
+        self, *, token_hash: str, new_password_hash: str
+    ) -> UserRecord | None:
+        stored = self.reset_tokens.get(token_hash)
+        now = datetime.now(UTC)
+        if stored is None or stored[2] or stored[1] <= now:
+            return None
+        user = self.users.get(stored[0])
+        if user is None or not user.is_active:
+            return None
+        user.password_hash = new_password_hash
+        user.last_password_changed_at = now
+        user.updated_at = now
+        self.reset_tokens[token_hash] = (stored[0], stored[1], True)
+        for r_hash, (uid, exp, revoked) in list(self.refresh_tokens.items()):
+            if uid == user.id and not revoked:
+                self.refresh_tokens[r_hash] = (uid, exp, True)
         return user
 
 

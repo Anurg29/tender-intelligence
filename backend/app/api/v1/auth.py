@@ -36,9 +36,13 @@ from app.repositories.tender_repo import SqlAlchemyTenderRepository
 from app.repositories.workflow_repo import SqlAlchemyWorkflowRepository
 from app.schemas.auth import (
     AuthTokenResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
+    ResetPasswordResponse,
     UserOut,
     UserProfileUpdate,
 )
@@ -270,3 +274,51 @@ def update_current_user(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return _to_user_out(user)
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+) -> ForgotPasswordResponse:
+    """Issue a single-use 30-minute password reset token without leaking email existence."""
+    raw_token, token_hash = create_refresh_token()
+    expires_in_minutes = 30
+    matched_user = auth_repo.create_password_reset_token(
+        email=payload.email,
+        token_hash=token_hash,
+        expires_at=datetime.now(UTC) + timedelta(minutes=expires_in_minutes),
+    )
+    exposed_token = (
+        raw_token
+        if matched_user is not None and settings.app_env.lower() != "production"
+        else None
+    )
+    return ForgotPasswordResponse(
+        status="ok",
+        message="If an account matches that email, password reset instructions have been issued.",
+        reset_token=exposed_token,
+        expires_in_minutes=expires_in_minutes,
+    )
+
+
+@router.post("/reset-password", response_model=ResetPasswordResponse)
+def reset_password(
+    payload: ResetPasswordRequest,
+    auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
+) -> ResetPasswordResponse:
+    """Reset a user's password using a valid single-use reset token and revoke refresh tokens."""
+    updated_user = auth_repo.reset_password_with_token(
+        token_hash=hash_refresh_token(payload.token),
+        new_password_hash=hash_password(payload.new_password),
+    )
+    if updated_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid, expired, or already used password reset token.",
+        )
+    return ResetPasswordResponse(
+        status="ok",
+        message="Password has been reset successfully. You can now log in with your new password.",
+    )

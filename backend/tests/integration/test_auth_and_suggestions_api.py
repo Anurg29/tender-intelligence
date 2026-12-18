@@ -165,3 +165,70 @@ def test_register_login_me_and_activity_suggestions() -> None:
         assert suggested_ids[0] == t_solar_2
         assert "Ministry of Energy" in suggestions[0]["reason"]
         assert t_road in suggested_ids
+
+
+def test_forgot_and_reset_password_flow() -> None:
+    with _strict_client() as client:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "reset-user@example.com",
+                "password": "InitialPassword123",
+                "full_name": "Reset Tester",
+            },
+        )
+        assert reg.status_code == 201
+        old_refresh = reg.json()["refresh_token"]
+
+        # Non-existent email returns 200 without leaking a token
+        missing_res = client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": "nobody@example.com"},
+        )
+        assert missing_res.status_code == 200
+        assert missing_res.json()["reset_token"] is None
+
+        # Existing email receives single-use reset token in non-production test env
+        forgot_res = client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": "reset-user@example.com"},
+        )
+        assert forgot_res.status_code == 200
+        reset_token = forgot_res.json()["reset_token"]
+        assert isinstance(reset_token, str) and len(reset_token) >= 32
+
+        # Reset password succeeds
+        reset_res = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": reset_token, "new_password": "UpdatedPassword456"},
+        )
+        assert reset_res.status_code == 200
+        assert reset_res.json()["status"] == "ok"
+
+        # Single-use token replay fails with 400
+        replay_res = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": reset_token, "new_password": "AnotherPassword789"},
+        )
+        assert replay_res.status_code == 400
+
+        # Old refresh token was revoked during password reset
+        revoked_refresh = client.post(
+            "/api/v1/auth/refresh",
+            json={"refresh_token": old_refresh},
+        )
+        assert revoked_refresh.status_code == 401
+
+        # Old password rejected, new password accepted
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": "reset-user@example.com", "password": "InitialPassword123"},
+            ).status_code
+            == 401
+        )
+        good_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "reset-user@example.com", "password": "UpdatedPassword456"},
+        )
+        assert good_login.status_code == 200

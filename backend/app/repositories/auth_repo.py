@@ -2,11 +2,11 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db.base import set_organization_context
-from app.db.models import ActivityLog, Organization, RefreshToken, User
+from app.db.models import ActivityLog, Organization, PasswordResetToken, RefreshToken, User
 from app.domain.models import UserRecord
 
 
@@ -42,6 +42,14 @@ class AuthRepositoryProtocol(Protocol):
 
     def rotate_refresh_token(
         self, *, token_hash: str, replacement_hash: str, replacement_expires_at: datetime
+    ) -> UserRecord | None: ...
+
+    def create_password_reset_token(
+        self, *, email: str, token_hash: str, expires_at: datetime
+    ) -> UserRecord | None: ...
+
+    def reset_password_with_token(
+        self, *, token_hash: str, new_password_hash: str
     ) -> UserRecord | None: ...
 
 
@@ -226,4 +234,80 @@ class SqlAlchemyAuthRepository:
             )
         )
         self._session.flush()
+        return _orm_to_user(user)
+
+    def create_password_reset_token(
+        self, *, email: str, token_hash: str, expires_at: datetime
+    ) -> UserRecord | None:
+        user = self._session.scalars(select(User).where(User.email == email)).first()
+        if user is None or not user.is_active:
+            return None
+        set_organization_context(self._session, user.organization_id)
+        self._session.add(
+            PasswordResetToken(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                token_hash=token_hash,
+                expires_at=expires_at,
+            )
+        )
+        self._session.add(
+            ActivityLog(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                action="user.password_reset_requested",
+                entity_type="user",
+                entity_id=user.id,
+                details={"email": user.email},
+            )
+        )
+        self._session.flush()
+        return _orm_to_user(user)
+
+    def reset_password_with_token(
+        self, *, token_hash: str, new_password_hash: str
+    ) -> UserRecord | None:
+        row = self._session.scalars(
+            select(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == token_hash)
+            .with_for_update()
+        ).first()
+        now = datetime.now(UTC)
+        if row is None or row.used_at is not None or row.expires_at <= now:
+            return None
+        set_organization_context(self._session, row.organization_id)
+        user = self._session.scalars(
+            select(User)
+            .where(User.organization_id == row.organization_id, User.id == row.user_id)
+            .with_for_update()
+        ).first()
+        if user is None or not user.is_active:
+            return None
+
+        user.password_hash = new_password_hash
+        user.last_password_changed_at = now
+        user.updated_at = now
+        row.used_at = now
+
+        # Revoke existing refresh tokens after password reset
+        self._session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        self._session.add(
+            ActivityLog(
+                organization_id=user.organization_id,
+                user_id=user.id,
+                action="user.password_reset_completed",
+                entity_type="user",
+                entity_id=user.id,
+                details={"email": user.email},
+            )
+        )
+        self._session.flush()
+        self._session.refresh(user)
         return _orm_to_user(user)
