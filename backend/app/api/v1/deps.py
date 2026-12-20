@@ -10,7 +10,7 @@ from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
 from app.db.base import set_organization_context
 from app.document_processing.ocr import build_trocr_recognizer
-from app.rag.embedder import EmbedFn, default_passage_embedder, default_query_embedder
+from app.rag.embedder import EmbedFn, resolve_passage_embedder, resolve_query_embedder
 from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
 from app.repositories.bid_repo import BidRepositoryProtocol, SqlAlchemyBidRepository
 from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
@@ -273,14 +273,14 @@ def get_embed_fn(request: Request) -> EmbedFn:
     override = getattr(request.app.state, "embed_fn", None)
     if override is not None:
         return override  # type: ignore[no-any-return]
-    return default_passage_embedder(get_app_settings(request).embedding_model)
+    return resolve_passage_embedder(get_app_settings(request))
 
 
 def get_query_embed_fn(request: Request) -> EmbedFn:
     override = getattr(request.app.state, "query_embed_fn", None)
     if override is not None:
         return override  # type: ignore[no-any-return]
-    return default_query_embedder(get_app_settings(request).embedding_model)
+    return resolve_query_embedder(get_app_settings(request))
 
 
 def get_ocr_fn(request: Request) -> Callable[[bytes], str] | None:

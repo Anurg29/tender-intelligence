@@ -172,7 +172,7 @@ def test_agent_guardrails_law_rules_and_fail_closed_anti_hallucination(tmp_path:
 
         # 3. Fake page citation from hallucinating LLM -> Fail-closed block
         client.app.state.llm_provider = _StubLlmProvider(  # type: ignore[attr-defined]
-            "gemini:gemini-2.5-flash",
+            "gemini:gemini-3.5-flash-lite",
             lambda hits: {
                 "status": "answered",
                 "direct_answer": "Minimum turnover is INR 50 Lakh.",
@@ -244,7 +244,7 @@ def test_groq_and_gemini_http_adapters_parse_json_contracts() -> None:
         )
     )
     respx.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     ).mock(
         return_value=httpx.Response(
             200,

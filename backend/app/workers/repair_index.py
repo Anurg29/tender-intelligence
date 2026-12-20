@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.base import create_db_engine, create_session_factory, set_organization_context
 from app.db.models import Document, DocumentChunk, Organization
-from app.rag.embedder import EmbedFn, default_passage_embedder, embed_checked
+from app.rag.embedder import EmbedFn, embed_checked, resolve_passage_embedder
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def main() -> None:
     configure_logging(settings.log_level)
     engine = create_db_engine(settings.sqlalchemy_database_url)
     session_factory = create_session_factory(engine)
-    embed_fn = default_passage_embedder(settings.embedding_model)
+    embed_fn = resolve_passage_embedder(settings)
     try:
         with session_factory() as session:
             org_ids = list(session.scalars(select(Organization.id)).all())

@@ -7,6 +7,7 @@ from app.connectors.base import SafeHttpClient
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.base import create_db_engine, create_session_factory, set_organization_context
+from app.rag.embedder import resolve_passage_embedder
 from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
 from app.repositories.tender_repo import SqlAlchemyTenderRepository
 from app.repositories.website_repo import SqlAlchemyWebsiteRepository
@@ -51,6 +52,7 @@ def run_sync_cycle(settings: Settings) -> int:
                         tender_repo=SqlAlchemyTenderRepository(session),
                         ingestion_repo=SqlAlchemyIngestionRepository(session),
                         http_client=http_client,
+                        embed_fn=resolve_passage_embedder(settings),
                         embedding_model_name=settings.embedding_model,
                     )
                     processed += 1
