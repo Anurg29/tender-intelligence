@@ -1,5 +1,7 @@
 import json
 import re
+import threading
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -26,6 +28,137 @@ _STOPWORDS = {
     "minimum",
     "company",
 }
+
+
+_TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
+
+
+class CircuitOpenError(RuntimeError):
+    """Raised immediately when a provider's circuit breaker is open."""
+
+
+class ProviderCircuitBreaker:
+    """Thread-safe per-provider circuit breaker (consecutive failures + cooldown)."""
+
+    def __init__(self, *, failure_threshold: int = 3, recovery_seconds: float = 60.0) -> None:
+        self._failure_threshold = failure_threshold
+        self._recovery_seconds = recovery_seconds
+        self._lock = threading.Lock()
+        self._failures: dict[str, int] = {}
+        self._opened_at: dict[str, float] = {}
+
+    def is_open(self, provider_name: str, *, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            opened = self._opened_at.get(provider_name)
+            if opened is None:
+                return False
+            if (ts - opened) >= self._recovery_seconds:
+                # Half-open: allow one trial call
+                return False
+            return True
+
+    def record_success(self, provider_name: str) -> None:
+        with self._lock:
+            self._failures.pop(provider_name, None)
+            self._opened_at.pop(provider_name, None)
+
+    def record_failure(self, provider_name: str, *, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            count = self._failures.get(provider_name, 0) + 1
+            self._failures[provider_name] = count
+            if count >= self._failure_threshold:
+                self._opened_at[provider_name] = ts
+                return True
+            return False
+
+    def reset(self) -> None:
+        with self._lock:
+            self._failures.clear()
+            self._opened_at.clear()
+
+
+_DEFAULT_BREAKER = ProviderCircuitBreaker(failure_threshold=3, recovery_seconds=60.0)
+
+
+def reset_circuit_breakers() -> None:
+    """Reset the shared LLM provider circuit breaker state (for tests/admin)."""
+    _DEFAULT_BREAKER.reset()
+
+
+def parse_retry_after_seconds(resp: httpx.Response, *, cap: float = 2.0) -> float:
+    raw = resp.headers.get("Retry-After", "").strip()
+    if raw:
+        try:
+            return max(0.0, min(cap, float(raw)))
+        except ValueError:
+            pass
+    return 0.5
+
+
+def _post_with_transient_retry(
+    url: str,
+    *,
+    max_retries: int = 1,
+    **kwargs: Any,
+) -> httpx.Response:
+    last_exc: Exception | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = httpx.post(url, **kwargs)
+            if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt < max_retries:
+                time.sleep(parse_retry_after_seconds(resp))
+                continue
+            resp.raise_for_status()
+            return resp
+        except httpx.TimeoutException as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                time.sleep(0.5)
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("LLM request failed after retries.")
+
+
+class CircuitBreakerLlmProvider:
+    """Wraps an external LLM provider with per-provider circuit-breaker protection."""
+
+    def __init__(
+        self,
+        inner: "LlmProviderProtocol",
+        breaker: ProviderCircuitBreaker = _DEFAULT_BREAKER,
+    ) -> None:
+        self._inner = inner
+        self._breaker = breaker
+        self.provider_name = inner.provider_name
+
+    def generate_structured_answer(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        question: str,
+        hits: list[VectorChunkMatch],
+        rules: list[MatchedComplianceRule],
+    ) -> dict[str, Any]:
+        if self._breaker.is_open(self.provider_name):
+            raise CircuitOpenError(f"Circuit open for provider {self.provider_name}")
+        try:
+            result = self._inner.generate_structured_answer(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                question=question,
+                hits=hits,
+                rules=rules,
+            )
+            self._breaker.record_success(self.provider_name)
+            return result
+        except Exception:
+            self._breaker.record_failure(self.provider_name)
+            raise
 
 
 class LlmProviderProtocol(Protocol):
@@ -60,7 +193,7 @@ class GroqLlmProvider:
         rules: list[MatchedComplianceRule],
     ) -> dict[str, Any]:
         _ = (question, hits, rules)
-        resp = httpx.post(
+        resp = _post_with_transient_retry(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {self._api_key}",
@@ -77,7 +210,6 @@ class GroqLlmProvider:
             },
             timeout=30.0,
         )
-        resp.raise_for_status()
         content = str(resp.json()["choices"][0]["message"]["content"])
         return dict(json.loads(content))
 
@@ -103,7 +235,7 @@ class GeminiLlmProvider:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
         )
-        resp = httpx.post(
+        resp = _post_with_transient_retry(
             url,
             params={"key": self._api_key},
             json={
@@ -113,7 +245,6 @@ class GeminiLlmProvider:
             },
             timeout=30.0,
         )
-        resp.raise_for_status()
         content = str(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
         return dict(json.loads(content))
 
@@ -213,14 +344,28 @@ def select_llm_provider_chain(settings: Settings) -> list[LlmProviderProtocol]:
     chain: list[LlmProviderProtocol] = []
 
     if mode == "groq" and groq_key:
-        chain.append(GroqLlmProvider(api_key=groq_key, model=settings.groq_model))
+        chain.append(
+            CircuitBreakerLlmProvider(GroqLlmProvider(api_key=groq_key, model=settings.groq_model))
+        )
     elif mode == "gemini" and gemini_key:
-        chain.append(GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model))
+        chain.append(
+            CircuitBreakerLlmProvider(
+                GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model)
+            )
+        )
     elif mode == "auto":
         if groq_key:
-            chain.append(GroqLlmProvider(api_key=groq_key, model=settings.groq_model))
+            chain.append(
+                CircuitBreakerLlmProvider(
+                    GroqLlmProvider(api_key=groq_key, model=settings.groq_model)
+                )
+            )
         if gemini_key:
-            chain.append(GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model))
+            chain.append(
+                CircuitBreakerLlmProvider(
+                    GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model)
+                )
+            )
 
     chain.append(ExtractiveFallbackProvider())
     return chain

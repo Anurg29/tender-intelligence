@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from alembic import op
-from app.domain.categorizer import DEFAULT_CATEGORY_SEEDS
+from app.modules.eligibility.categorizer import DEFAULT_CATEGORY_SEEDS
 
 revision: str = "0005_category_master"
 down_revision: str | Sequence[str] | None = "0004_msme_categories"
