@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -106,3 +107,21 @@ class ResetPasswordRequest(BaseModel):
 class ResetPasswordResponse(BaseModel):
     status: str = "ok"
     message: str
+
+
+class LoginOtpChallengeResponse(BaseModel):
+    status: Literal["otp_required"] = "otp_required"
+    challenge_id: UUID
+    masked_email: str
+    expires_in_minutes: int
+    message: str
+    dev_otp: str | None = None
+
+
+class VerifyOtpRequest(BaseModel):
+    challenge_id: UUID
+    otp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendOtpRequest(BaseModel):
+    challenge_id: UUID

@@ -1,9 +1,16 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ArrowLeft, CheckCircle2, Gavel } from "lucide-react";
-import { apiClient, sessionStore, type StoredSession } from "../../lib/api-client";
+import { ArrowLeft, CheckCircle2, Gavel, MailCheck, ShieldAlert } from "lucide-react";
+import {
+  ApiError,
+  apiClient,
+  sessionStore,
+  type StoredSession,
+} from "../../lib/api-client";
+import type { LoginOtpChallengeResponse } from "../../types/api";
 
 interface Props {
   initialMode: "login" | "register";
+  sessionExpiredNotice?: boolean;
   onSuccess: (session: StoredSession) => void;
   onBack: () => void;
 }
@@ -14,34 +21,111 @@ const HIGHLIGHTS = [
   "Export ready-to-submit PDF & Word bid packets",
 ];
 
-export function AuthPage({ initialMode, onSuccess, onBack }: Props) {
+export function AuthPage({
+  initialMode,
+  sessionExpiredNotice = false,
+  onSuccess,
+  onBack,
+}: Props) {
   const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [orgName, setOrgName] = useState("");
+  const [otpChallenge, setOtpChallenge] = useState<LoginOtpChallengeResponse | null>(null);
+  const [otpCode, setOtpCode] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [infoMessage, setInfoMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     setMode(initialMode);
+    setOtpChallenge(null);
+    setOtpCode("");
     setError("");
   }, [initialMode]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0 && lockoutSeconds <= 0) return;
+    const id = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+      setLockoutSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldown, lockoutSeconds]);
+
+  function formatCountdown(totalSec: number): string {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function handleAuthError(err: unknown): void {
+    if (err instanceof ApiError && err.status === 423) {
+      setLockoutSeconds(err.retryAfterSeconds ?? 900);
+    } else if (err instanceof ApiError && err.status === 429 && err.retryAfterSeconds) {
+      setResendCooldown(err.retryAfterSeconds);
+    }
+    setError(err instanceof Error ? err.message : "Authentication failed");
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (lockoutSeconds > 0) return;
+    setError("");
+    setInfoMessage("");
+    setBusy(true);
+    try {
+      if (mode === "login") {
+        const resp = await apiClient.login(email.trim(), password);
+        if ("challenge_id" in resp) {
+          setOtpChallenge(resp);
+          setOtpCode(resp.dev_otp ?? "");
+          setResendCooldown(30);
+          setInfoMessage(resp.message);
+          return;
+        }
+        const sess: StoredSession = {
+          access_token: resp.access_token,
+          refresh_token: resp.refresh_token,
+          user: resp.user,
+        };
+        sessionStore.set(sess);
+        onSuccess(sess);
+      } else {
+        const resp = await apiClient.register({
+          email: email.trim(),
+          password,
+          full_name: fullName.trim(),
+          organization_name: orgName.trim(),
+        });
+        const sess: StoredSession = {
+          access_token: resp.access_token,
+          refresh_token: resp.refresh_token,
+          user: resp.user,
+        };
+        sessionStore.set(sess);
+        onSuccess(sess);
+      }
+    } catch (err) {
+      handleAuthError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    if (!otpChallenge || lockoutSeconds > 0) return;
     setError("");
     setBusy(true);
     try {
-      const resp =
-        mode === "login"
-          ? await apiClient.login(email.trim(), password)
-          : await apiClient.register({
-              email: email.trim(),
-              password,
-              full_name: fullName.trim(),
-              organization_name: orgName.trim(),
-            });
+      const resp = await apiClient.verifyOtp(
+        otpChallenge.challenge_id,
+        otpCode.trim(),
+      );
       const sess: StoredSession = {
         access_token: resp.access_token,
         refresh_token: resp.refresh_token,
@@ -50,7 +134,24 @@ export function AuthPage({ initialMode, onSuccess, onBack }: Props) {
       sessionStore.set(sess);
       onSuccess(sess);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Authentication failed");
+      handleAuthError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    if (!otpChallenge || resendCooldown > 0 || lockoutSeconds > 0) return;
+    setError("");
+    setBusy(true);
+    try {
+      const next = await apiClient.resendOtp(otpChallenge.challenge_id);
+      setOtpChallenge(next);
+      setOtpCode(next.dev_otp ?? "");
+      setResendCooldown(30);
+      setInfoMessage(next.message);
+    } catch (err) {
+      handleAuthError(err);
     } finally {
       setBusy(false);
     }
@@ -149,12 +250,83 @@ export function AuthPage({ initialMode, onSuccess, onBack }: Props) {
             </div>
           </div>
 
-          {error && (
+          {sessionExpiredNotice && !otpChallenge && (
+            <div className="mb-4 rounded-lg border border-[#fde68a] bg-[#fef3c7] px-3.5 py-2.5 text-[13px] text-[#92400e]">
+              Your session expired. Sign in and verify via email OTP to continue.
+            </div>
+          )}
+
+          {lockoutSeconds > 0 && (
+            <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#fecaca] bg-[#fee2e2] px-3.5 py-2.5 text-[13.5px] font-semibold text-[#991b1b]">
+              <ShieldAlert size={16} className="shrink-0" />
+              <span>Account locked after 3 failed attempts. Retry in {formatCountdown(lockoutSeconds)}</span>
+            </div>
+          )}
+
+          {error && lockoutSeconds === 0 && (
             <div className="mb-4 rounded-lg border border-[#fecaca] bg-[#fee2e2] px-3.5 py-2.5 text-[13.5px] text-[#991b1b]">
               {error}
             </div>
           )}
 
+          {otpChallenge ? (
+            <form onSubmit={handleVerifyOtp} className="grid gap-3.5">
+              <div className="flex items-start gap-2.5 rounded-lg border border-[#bae6fd] bg-[#f0f9ff] px-3.5 py-3 text-[13px] text-[#0c4a6e]">
+                <MailCheck size={17} className="mt-0.5 shrink-0" />
+                <div>
+                  <div className="font-semibold">Check {otpChallenge.masked_email}</div>
+                  <div className="mt-0.5 text-[12.5px]">
+                    {infoMessage || `Enter the 6-digit OTP (expires in ${otpChallenge.expires_in_minutes} min).`}
+                  </div>
+                </div>
+              </div>
+
+              <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+                6-Digit Email OTP
+                <input
+                  required
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  autoFocus
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="123456"
+                  className="h-12 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-center text-[20px] font-bold tracking-[0.4em] text-[#0b252c] placeholder:text-[#74888e] focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                />
+              </label>
+
+              <button
+                disabled={busy || lockoutSeconds > 0 || otpCode.length !== 6}
+                type="submit"
+                className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {busy ? "Verifying..." : "Verify OTP & Sign In"}
+              </button>
+
+              <div className="flex items-center justify-between text-[13px] text-[#586e74]">
+                <button
+                  type="button"
+                  disabled={busy || resendCooldown > 0 || lockoutSeconds > 0}
+                  onClick={handleResendOtp}
+                  className="font-semibold text-[#08695c] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : "Resend OTP"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpChallenge(null);
+                    setOtpCode("");
+                    setError("");
+                  }}
+                  className="font-medium text-[#586e74] hover:underline"
+                >
+                  Back to password
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="grid gap-3.5">
             {mode === "register" && (
               <>
@@ -208,17 +380,20 @@ export function AuthPage({ initialMode, onSuccess, onBack }: Props) {
             </label>
 
             <button
-              disabled={busy}
+              disabled={busy || lockoutSeconds > 0}
               type="submit"
               className="mt-1.5 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {busy
-                ? "Please wait..."
-                : mode === "login"
-                  ? "Sign In"
-                  : "Register & Launch"}
+              {lockoutSeconds > 0
+                ? `Locked (${formatCountdown(lockoutSeconds)})`
+                : busy
+                  ? "Please wait..."
+                  : mode === "login"
+                    ? "Continue with Email OTP"
+                    : "Register & Launch"}
             </button>
           </form>
+          )}
 
           <div className="mt-5 text-center text-[13.5px] text-[#586e74]">
             {mode === "login" ? (

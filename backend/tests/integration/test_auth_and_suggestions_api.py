@@ -18,6 +18,8 @@ def _strict_client() -> TestClient:
         database_url="",
         allow_dev_auth_bypass=False,
         supabase_jwt_secret="super-secret-jwt-key-for-auth-tests-32b",
+        resend_api="",
+        resend_api_key="",
     )
     app = create_app(settings)
     tender_repo = InMemoryTenderRepository()
@@ -88,13 +90,20 @@ def test_register_login_me_and_activity_suggestions() -> None:
         )
         assert bad_login.status_code == 401
 
-        # Valid login returns token and updates last_login_at
+        # Valid login initiates OTP challenge, then verify-otp issues token & updates last_login_at
         good_login = client.post(
             "/api/v1/auth/login",
             json={"email": "alice@example.com", "password": "StrongPassword123"},
         )
         assert good_login.status_code == 200
-        assert good_login.json()["user"]["last_login_at"] is not None
+        login_data = good_login.json()
+        assert login_data["status"] == "otp_required"
+        verified = client.post(
+            "/api/v1/auth/verify-otp",
+            json={"challenge_id": login_data["challenge_id"], "otp_code": login_data["dev_otp"]},
+        )
+        assert verified.status_code == 200
+        assert verified.json()["user"]["last_login_at"] is not None
 
         headers1 = {"Authorization": f"Bearer {token1}"}
         me = client.get("/api/v1/auth/me", headers=headers1)
@@ -232,3 +241,4 @@ def test_forgot_and_reset_password_flow() -> None:
             json={"email": "reset-user@example.com", "password": "UpdatedPassword456"},
         )
         assert good_login.status_code == 200
+        assert good_login.json()["status"] == "otp_required"

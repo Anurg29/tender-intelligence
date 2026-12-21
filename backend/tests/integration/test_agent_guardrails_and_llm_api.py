@@ -263,3 +263,75 @@ def test_groq_and_gemini_http_adapters_parse_json_contracts() -> None:
     )
     assert res_g["direct_answer"] == "EMD is INR 40,000."
     assert res_m["direct_answer"] == "EMD is INR 40,000."
+
+
+def test_pdf_magic_bytes_encrypted_pdf_and_token_bucket_rate_limit(tmp_path: Path) -> None:
+    with _build_test_app(tmp_path) as client:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "ratelimit@example.com",
+                "password": "StrongPassword123",
+                "full_name": "Rohan Kulkarni",
+                "organization_name": "Rohan Works",
+            },
+        )
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        tender = client.post(
+            "/api/v1/tenders",
+            headers=headers,
+            json={
+                "portal_slug": "mahatenders",
+                "title": "Road Culvert Tender",
+                "reference_number": "RL-01",
+                "tender_url": "https://portal.example.org/rl-01",
+            },
+        ).json()
+        tender_id = tender["id"]
+
+        # 1. Spoofed non-PDF file -> 422 (%PDF- header missing)
+        spoof = client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            data={"tender_id": tender_id},
+            files={"file": ("evil.pdf", BytesIO(b"<html>not a pdf</html>"), "application/pdf")},
+        )
+        assert spoof.status_code == 422
+        assert "%PDF-" in spoof.json()["detail"]
+
+        # 2. Password-protected PDF -> 422
+        enc_doc = pymupdf.open()  # type: ignore[no-untyped-call]
+        enc_doc.new_page().insert_textbox(pymupdf.Rect(72, 72, 400, 200), "Secret tender")
+        enc_bytes = bytes(
+            enc_doc.tobytes(
+                encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                owner_pw="owner123",
+                user_pw="user123",
+            )
+        )
+        enc_doc.close()
+        encrypted = client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            data={"tender_id": tender_id},
+            files={"file": ("locked.pdf", BytesIO(enc_bytes), "application/pdf")},
+        )
+        assert encrypted.status_code == 422
+        assert "password-protected" in encrypted.json()["detail"].lower()
+
+        # 3. Token bucket rate limit triggers 429 + Retry-After after burst capacity (4)
+        for _ in range(2):
+            client.post(
+                "/api/v1/documents/upload",
+                headers=headers,
+                data={"tender_id": tender_id},
+                files={"file": ("bad.pdf", BytesIO(b"bad"), "application/pdf")},
+            )
+        throttled = client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            data={"tender_id": tender_id},
+            files={"file": ("bad2.pdf", BytesIO(b"bad"), "application/pdf")},
+        )
+        assert throttled.status_code == 429
+        assert int(throttled.headers["Retry-After"]) >= 1

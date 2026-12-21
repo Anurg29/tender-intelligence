@@ -5,6 +5,8 @@ import type {
   CategoryMaster,
   DocumentRecord,
   DocumentUploadResult,
+  LoginOtpChallengeResponse,
+  LoginResponse,
   Organization,
   OrganizationTier,
   RagQueryResponse,
@@ -49,11 +51,13 @@ export const sessionStore = {
 
 export class ApiError extends Error {
   status: number;
+  retryAfterSeconds?: number;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -61,7 +65,16 @@ const AUTH_NO_REFRESH_PATHS = new Set([
   "/auth/login",
   "/auth/register",
   "/auth/refresh",
+  "/auth/verify-otp",
+  "/auth/resend-otp",
 ]);
+
+function notifySessionExpired(): void {
+  sessionStore.clear();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("tender-intel:session-expired"));
+  }
+}
 
 let refreshPromise: Promise<StoredSession | null> | null = null;
 
@@ -75,7 +88,7 @@ async function refreshSession(refreshToken: string): Promise<StoredSession | nul
           body: JSON.stringify({ refresh_token: refreshToken }),
         });
         if (!refreshRes.ok) {
-          sessionStore.clear();
+          notifySessionExpired();
           return null;
         }
         const next = (await refreshRes.json()) as AuthTokenResponse;
@@ -178,6 +191,8 @@ async function rawFetch(
     if (refreshed) {
       return rawFetch(path, init, false, timeoutMs);
     }
+  } else if (res.status === 401 && !skipAuth && current?.access_token) {
+    notifySessionExpired();
   }
   return res;
 }
@@ -189,7 +204,9 @@ async function request<T>(
 ): Promise<T> {
   const res = await rawFetch(path, init, true, timeoutMs);
   if (!res.ok) {
-    throw new ApiError(await parseError(res), res.status);
+    const rawRetry = res.headers.get("Retry-After");
+    const retryAfter = rawRetry && Number.isFinite(Number(rawRetry)) ? Number(rawRetry) : undefined;
+    throw new ApiError(await parseError(res), res.status, retryAfter);
   }
   return (await res.json()) as T;
 }
@@ -217,9 +234,19 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
 export const apiClient = {
   // Auth
   login: (email: string, password: string) =>
-    request<AuthTokenResponse>("/auth/login", {
+    request<LoginResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
+    }),
+  verifyOtp: (challenge_id: string, otp_code: string) =>
+    request<AuthTokenResponse>("/auth/verify-otp", {
+      method: "POST",
+      body: JSON.stringify({ challenge_id, otp_code }),
+    }),
+  resendOtp: (challenge_id: string) =>
+    request<LoginOtpChallengeResponse>("/auth/resend-otp", {
+      method: "POST",
+      body: JSON.stringify({ challenge_id }),
     }),
   register: (payload: {
     email: string;

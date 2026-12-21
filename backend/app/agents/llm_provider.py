@@ -201,18 +201,26 @@ class ExtractiveFallbackProvider:
 
 
 def select_llm_provider(settings: Settings) -> LlmProviderProtocol:
-    """Choose Groq, Gemini, or Extractive mode based on Settings."""
+    """Choose primary Groq, Gemini, or Extractive mode based on Settings."""
+    return select_llm_provider_chain(settings)[0]
+
+
+def select_llm_provider_chain(settings: Settings) -> list[LlmProviderProtocol]:
+    """Return ordered provider handoff chain ending with ExtractiveFallbackProvider."""
     mode = settings.llm_provider
     groq_key = settings.groq_api_key.strip()
     gemini_key = settings.gemini_api_key.strip()
+    chain: list[LlmProviderProtocol] = []
 
     if mode == "groq" and groq_key:
-        return GroqLlmProvider(api_key=groq_key, model=settings.groq_model)
-    if mode == "gemini" and gemini_key:
-        return GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model)
-    if mode == "auto":
+        chain.append(GroqLlmProvider(api_key=groq_key, model=settings.groq_model))
+    elif mode == "gemini" and gemini_key:
+        chain.append(GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model))
+    elif mode == "auto":
         if groq_key:
-            return GroqLlmProvider(api_key=groq_key, model=settings.groq_model)
+            chain.append(GroqLlmProvider(api_key=groq_key, model=settings.groq_model))
         if gemini_key:
-            return GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model)
-    return ExtractiveFallbackProvider()
+            chain.append(GeminiLlmProvider(api_key=gemini_key, model=settings.gemini_model))
+
+    chain.append(ExtractiveFallbackProvider())
+    return chain

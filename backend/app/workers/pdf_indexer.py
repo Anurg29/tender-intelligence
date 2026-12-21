@@ -7,7 +7,9 @@ from uuid import UUID
 
 import pymupdf
 
+from app.agents.guardrails import sanitize_untrusted_text
 from app.domain.models import DocumentRecord
+from app.domain.pdf_extractor import InvalidPdfError as InvalidPdfError
 from app.domain.rules import collapse_whitespace
 from app.rag.embedder import EmbedFn, embed_checked
 from app.repositories.document_repo import DocumentRepositoryProtocol
@@ -33,6 +35,7 @@ def stream_to_temp_and_hash(
     """Stream upload bytes to disk in 1 MB slices while computing SHA-256."""
     hasher = hashlib.sha256()
     total_size = 0
+    header_checked = suffix.lower() != ".pdf"
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
     tmp_path = Path(tmp.name)
     try:
@@ -40,6 +43,12 @@ def stream_to_temp_and_hash(
             buf = source_stream.read(chunk_bytes)
             if not buf:
                 break
+            if not header_checked:
+                if not buf.lstrip()[:5].startswith(b"%PDF-"):
+                    raise InvalidPdfError(
+                        "Uploaded file is not a valid PDF (%PDF- header missing)."
+                    )
+                header_checked = True
             total_size += len(buf)
             if total_size > max_bytes:
                 raise UploadTooLargeError(
@@ -47,6 +56,8 @@ def stream_to_temp_and_hash(
                 )
             hasher.update(buf)
             tmp.write(buf)
+        if not header_checked:
+            raise InvalidPdfError("Uploaded PDF file is empty.")
         tmp.flush()
     except Exception:
         tmp.close()
@@ -92,6 +103,7 @@ def index_pdf_file_batched(
     embed_fn: EmbedFn,
     ocr_fn: Callable[[bytes], str] | None = None,
     batch_size: int = 64,
+    max_pages: int = 1000,
     replaces_document_id: UUID | None = None,
     document_category: str = "notice",
     extracted_tender_summary: dict[str, Any] | None = None,
@@ -127,8 +139,21 @@ def index_pdf_file_batched(
     page_count = 0
     indexed_chunks = 0
     ocr_pages = 0
-    with pymupdf.open(str(file_path)) as pdf:  # type: ignore[no-untyped-call]
+    try:
+        pdf_ctx = pymupdf.open(str(file_path))  # type: ignore[no-untyped-call]
+    except Exception as exc:
+        raise InvalidPdfError(f"Could not open PDF file: {exc}") from exc
+
+    with pdf_ctx as pdf:
+        if getattr(pdf, "is_encrypted", False) or getattr(pdf, "needs_pass", False):
+            raise InvalidPdfError(
+                "Uploaded PDF is password-protected or encrypted; decrypt it before uploading."
+            )
         page_count = len(pdf)
+        if page_count > max_pages:
+            raise InvalidPdfError(
+                f"PDF page count ({page_count}) exceeds configured limit ({max_pages})."
+            )
         doc_rec, version_id = doc_repo.create_parsing_version(
             organization_id=organization_id,
             tender_id=tender_id,
@@ -147,7 +172,7 @@ def index_pdf_file_batched(
 
         pending_chunks: list[dict[str, Any]] = []
         for idx, page in enumerate(pdf, start=1):
-            page_text = collapse_whitespace(page.get_text("text"))
+            page_text = sanitize_untrusted_text(collapse_whitespace(page.get_text("text")))
             extraction_method = "text"
             if not page_text and ocr_fn is not None:
                 pixmap = page.get_pixmap(

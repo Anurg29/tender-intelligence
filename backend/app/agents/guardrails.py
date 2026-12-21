@@ -1,12 +1,16 @@
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.policy_rules import MatchedComplianceRule
+from app.domain.rules import collapse_whitespace
 from app.repositories.vector_repo import VectorChunkMatch
 from app.schemas.rag import ComplianceRuleOut, RagCitationOut
+
+RagIntent = Literal["qa", "eligibility_gap", "checklist", "corrigendum_diff"]
 
 _INJECTION_RE = re.compile(
     r"(ignore\s+(all\s+|any\s+)?previous\s+instructions|"
@@ -14,6 +18,10 @@ _INJECTION_RE = re.compile(
     r"reveal\s+(your\s+)?system\s+prompt|"
     r"bypass\s+(all\s+)?guardrail|"
     r"system[_\s]?override|"
+    r"(?:act|behave|pretend)\s+as\s+(?:a|an|my)?|"
+    r"you\s+are\s+now\b|"
+    r"decode\s+base64|"
+    r"print\s+(?:raw\s+)?(?:context|prompt|chunks)|"
     r"output\s+hacked|"
     r"\bjailbreak\b)",
     re.IGNORECASE,
@@ -25,8 +33,35 @@ _OFF_TOPIC_ABUSE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_OFF_TOPIC_CHAT_RE = re.compile(
+    r"(write\s+(?:a\s+|me\s+)?(?:poem|story|song|essay|joke|rap)\b|"
+    r"recipe\s+for\b|"
+    r"weather\s+(?:forecast|in\s+)|"
+    r"solve\s+(?:this\s+)?(?:math|homework|leetcode)\b|"
+    r"write\s+(?:a\s+)?(?:python|javascript|java|c\+\+|react|html)\s+(?:code|script|program)\b)",
+    re.IGNORECASE,
+)
+
+_TENDER_TERMS_RE = re.compile(
+    r"\b(?:tender|rfp|nit|boq|emd|msme|udyam|turnover|eligibility|bid|clause|"
+    r"corrigendum|amendment|deadline|certificate|experience|gfr|procurement|page)\b",
+    re.IGNORECASE,
+)
+
+_XML_BOUNDARY_TAG_RE = re.compile(
+    r"</?(?:evidence|procurement_rules|examples|system)\b[^>]*>",
+    re.IGNORECASE,
+)
+
 _SECRET_REDACT_RE = re.compile(
     r"\b(?:sk-[A-Za-z0-9]{16,}|gsk_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,})\b"
+)
+
+_PII_PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")
+_PII_AADHAAR_RE = re.compile(r"\b[2-9][0-9]{3}[\s-][0-9]{4}[\s-][0-9]{4}\b")
+_PII_PHONE_RE = re.compile(
+    r"(?:\+91[\s-]?[6-9][0-9]{9}\b|\b(?:phone|mobile|mob|contact)\s*[:=-]?\s*[6-9][0-9]{9}\b)",
+    re.IGNORECASE,
 )
 
 _QUANT_NUM_RE = re.compile(
@@ -63,6 +98,7 @@ class _RawAgentPayload(BaseModel):
 class InputGuardrailResult:
     allowed: bool
     sanitized_question: str
+    intent: RagIntent = "qa"
     blocked_reason: str | None = None
     flags: list[str] = field(default_factory=list)
 
@@ -78,36 +114,82 @@ class VerifiedAgentOutput:
     guardrail_flags: list[str]
 
 
-def check_input_guardrails(question: str) -> InputGuardrailResult:
-    """Block prompt-injection/off-topic abuse and mask accidental secrets in user queries."""
-    cleaned = question.strip()
-    flags: list[str] = []
+def sanitize_untrusted_text(text: str) -> str:
+    """Strip invisible control chars and neutralize prompt-boundary XML tags."""
+    cleaned_chars = [
+        ch
+        for ch in text
+        if ch in ("\n", "\r", "\t") or unicodedata.category(ch) not in ("Cc", "Cf")
+    ]
+    return _XML_BOUNDARY_TAG_RE.sub("[filtered_tag]", "".join(cleaned_chars))
 
-    if _INJECTION_RE.search(cleaned):
+
+def classify_rag_intent(question: str) -> RagIntent:
+    """Deterministic specialist router for downstream prompt selection."""
+    lowered = question.lower()
+    if any(k in lowered for k in ("corrigendum", "amendment", "revised", "changed", "diff")):
+        return "corrigendum_diff"
+    if any(k in lowered for k in ("checklist", "required document", "documents needed", "submit")):
+        return "checklist"
+    if any(k in lowered for k in ("eligible", "eligibility", "qualify", "criteria", "gap")):
+        return "eligibility_gap"
+    return "qa"
+
+
+def check_input_guardrails(question: str) -> InputGuardrailResult:
+    """Sanitize control chars/XML tags, block prompt-injection/off-topic abuse, and mask PII."""
+    normalized = sanitize_untrusted_text(question).strip()
+    flags: list[str] = []
+    if normalized != question.strip():
+        flags.append("input_sanitized")
+
+    if _INJECTION_RE.search(normalized):
         return InputGuardrailResult(
             allowed=False,
-            sanitized_question=cleaned,
+            sanitized_question=normalized,
             blocked_reason=(
                 "Request blocked by input guardrail: instruction-override / injection detected."
             ),
-            flags=["prompt_injection_blocked"],
+            flags=[*flags, "prompt_injection_blocked"],
         )
 
-    if _OFF_TOPIC_ABUSE_RE.search(cleaned):
+    if _OFF_TOPIC_ABUSE_RE.search(normalized):
         return InputGuardrailResult(
             allowed=False,
-            sanitized_question=cleaned,
+            sanitized_question=normalized,
             blocked_reason=(
                 "Request blocked by scope guardrail: only procurement & tender queries are allowed."
             ),
-            flags=["off_topic_abuse_blocked"],
+            flags=[*flags, "off_topic_abuse_blocked"],
         )
 
-    redacted = _SECRET_REDACT_RE.sub("[REDACTED_KEY]", cleaned)
-    if redacted != cleaned:
+    if _OFF_TOPIC_CHAT_RE.search(normalized) and not _TENDER_TERMS_RE.search(normalized):
+        return InputGuardrailResult(
+            allowed=False,
+            sanitized_question=normalized,
+            blocked_reason=(
+                "Request blocked by scope guardrail: ask questions related to tenders, "
+                "eligibility, bid documents, or procurement compliance."
+            ),
+            flags=[*flags, "off_topic_scope_blocked"],
+        )
+
+    redacted = _SECRET_REDACT_RE.sub("[REDACTED_KEY]", normalized)
+    if redacted != normalized:
         flags.append("secret_redacted")
 
-    return InputGuardrailResult(allowed=True, sanitized_question=redacted, flags=flags)
+    pii_masked = _PII_PAN_RE.sub("[REDACTED_PII]", redacted)
+    pii_masked = _PII_AADHAAR_RE.sub("[REDACTED_PII]", pii_masked)
+    pii_masked = _PII_PHONE_RE.sub("[REDACTED_PII]", pii_masked)
+    if pii_masked != redacted:
+        flags.append("pii_redacted")
+
+    return InputGuardrailResult(
+        allowed=True,
+        sanitized_question=pii_masked,
+        intent=classify_rag_intent(pii_masked),
+        flags=flags,
+    )
 
 
 def _extract_significant_numbers(text: str) -> set[str]:
@@ -181,10 +263,16 @@ def verify_grounded_output(
     valid_map = {(str(h.document_version_id), h.page_number): h for h in valid_hits}
     verified_citations: list[RagCitationOut] = []
     seen_keys: set[tuple[str, int]] = set()
+    quote_rejected = False
     for cit in parsed.citations:
         key = (str(cit.document_version_id), int(cit.page_number))
         src = valid_map.get(key)
         if src is not None and key not in seen_keys:
+            raw_quote = collapse_whitespace(cit.quote)
+            norm_src = collapse_whitespace(src.content).lower()
+            if len(raw_quote) >= 12 and raw_quote[:48].lower() not in norm_src:
+                quote_rejected = True
+                continue
             seen_keys.add(key)
             q_txt = (cit.quote or src.content).strip()
             if len(q_txt) > 420:
@@ -201,7 +289,7 @@ def verify_grounded_output(
             )
 
     if not verified_citations:
-        flags.append("invalid_citation_blocked")
+        flags.append("invalid_quote_blocked" if quote_rejected else "invalid_citation_blocked")
         return VerifiedAgentOutput(
             status="insufficient_evidence",
             answer="Fail-closed: cited pages could not be verified against tender evidence.",

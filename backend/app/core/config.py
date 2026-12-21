@@ -26,10 +26,20 @@ class Settings(BaseSettings):
     supabase_storage_bucket: str = Field(default="tender-documents")
     local_storage_dir: str = Field(default=".local_storage")
     max_pdf_upload_bytes: int = Field(default=524_288_000, ge=1024)
+    max_pdf_pages: int = Field(default=1000, ge=1, le=20000)
     pdf_index_batch_size: int = Field(default=64, ge=8, le=512)
+    rag_min_cosine_similarity: float = Field(default=0.28, ge=0.0, le=1.0)
+    rate_limit_enabled: bool = True
     supabase_jwt_secret: str = Field(default="")
     jwt_expire_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=90)
+    resend_api_key: str = Field(default="")
+    resend_api: str = Field(default="")
+    resend_from_email: str = Field(default="Tender Intelligence <onboarding@resend.dev>")
+    auth_max_failed_attempts: int = Field(default=3, ge=1, le=10)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+    auth_otp_expire_minutes: int = Field(default=10, ge=1, le=60)
+    auth_login_otp_required: bool = True
     redis_url: str = Field(default="redis://localhost:6379/0")
 
     llm_provider: Literal["auto", "groq", "gemini", "extractive"] = "auto"
@@ -66,6 +76,11 @@ class Settings(BaseSettings):
         if data.get("app_env") == "production" and v:
             raise ValueError("ALLOW_DEV_AUTH_BYPASS must be false in production.")
         return v
+
+    @property
+    def effective_resend_api_key(self) -> str:
+        """Accept either RESEND_API_KEY or RESEND_API from environment."""
+        return (self.resend_api_key or self.resend_api).strip()
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -1,4 +1,7 @@
+import math
+import secrets
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -7,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.deps import (
     get_app_settings,
     get_auth_repo,
+    get_email_service,
     get_embed_fn,
     get_public_db_session,
     get_scoped_auth_repo,
@@ -21,6 +25,7 @@ from app.core.auth import (
     verify_password,
 )
 from app.core.config import Settings
+from app.core.rate_limit import rate_limit
 from app.db.base import set_organization_context
 from app.domain.models import UserRecord
 from app.rag.embedder import EmbedFn
@@ -38,15 +43,19 @@ from app.schemas.auth import (
     AuthTokenResponse,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
+    LoginOtpChallengeResponse,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResendOtpRequest,
     ResetPasswordRequest,
     ResetPasswordResponse,
     UserOut,
     UserProfileUpdate,
+    VerifyOtpRequest,
 )
 from app.services.demo_seed import seed_demo_contractor_workspace
+from app.services.email_service import EmailDeliveryError, EmailServiceProtocol, NoOpEmailService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -95,7 +104,12 @@ def _issue_token_pair(
     )
 
 
-@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
 def register_user(
     payload: RegisterRequest,
     auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
@@ -176,27 +190,218 @@ def start_demo_sandbox(
     return _issue_token_pair(user=user, auth_repo=auth_repo, settings=settings)
 
 
-@router.post("/login", response_model=AuthTokenResponse)
+def _mask_email(email: str) -> str:
+    local, _, domain = email.partition("@")
+    if len(local) <= 2:
+        masked_local = f"{local[:1]}***"
+    else:
+        masked_local = f"{local[0]}***{local[-1]}"
+    return f"{masked_local}@{domain}" if domain else masked_local
+
+
+def _raise_locked(retry_after_seconds: int) -> NoReturn:
+    mins = max(1, math.ceil(retry_after_seconds / 60))
+    raise HTTPException(
+        status_code=status.HTTP_423_LOCKED,
+        detail=(
+            f"Account temporarily locked after failed attempts. "
+            f"Try again in {mins} minute(s) ({retry_after_seconds}s)."
+        ),
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+
+def _generate_otp_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+@router.post(
+    "/login",
+    response_model=AuthTokenResponse | LoginOtpChallengeResponse,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
 def login_user(
     payload: LoginRequest,
     auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
-) -> AuthTokenResponse:
-    """Authenticate email + password and issue an organization-scoped JWT."""
+    email_service: EmailServiceProtocol = Depends(get_email_service),  # noqa: B008
+) -> AuthTokenResponse | LoginOtpChallengeResponse:
+    """Authenticate password with 3-attempt / 15-min lockout, then issue Resend email OTP."""
+    now = datetime.now(UTC)
     user = auth_repo.get_user_by_email(payload.email)
+    if user is not None and user.locked_until is not None and user.locked_until > now:
+        retry_after = max(1, math.ceil((user.locked_until - now).total_seconds()))
+        _raise_locked(retry_after)
+
     if not user or not verify_password(payload.password, user.password_hash):
+        if user is not None:
+            updated = auth_repo.record_failed_login_attempt(
+                user.id,
+                max_attempts=settings.auth_max_failed_attempts,
+                lockout_minutes=settings.auth_lockout_minutes,
+            )
+            if (
+                updated is not None
+                and updated.locked_until is not None
+                and updated.locked_until > now
+            ):
+                retry_after = max(1, math.ceil((updated.locked_until - now).total_seconds()))
+                _raise_locked(retry_after)
+            remaining = (
+                max(1, settings.auth_max_failed_attempts - updated.failed_login_attempts)
+                if updated is not None
+                else 1
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=(
+                    f"Invalid email or password. {remaining} attempt(s) remaining "
+                    f"before {settings.auth_lockout_minutes}-minute lockout."
+                ),
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
+
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is inactive.",
         )
 
-    updated_user = auth_repo.record_login(user.organization_id, user.id)
-    return _issue_token_pair(user=updated_user, auth_repo=auth_repo, settings=settings)
+    if not settings.auth_login_otp_required:
+        auth_repo.clear_login_failures(user.organization_id, user.id)
+        updated_user = auth_repo.record_login(user.organization_id, user.id)
+        return _issue_token_pair(user=updated_user, auth_repo=auth_repo, settings=settings)
+
+    otp_code = _generate_otp_code()
+    challenge = auth_repo.create_email_otp_challenge(
+        user=user,
+        otp_hash=hash_refresh_token(otp_code),
+        expires_at=now + timedelta(minutes=settings.auth_otp_expire_minutes),
+    )
+    try:
+        email_service.send_login_otp(
+            to_email=user.email,
+            full_name=user.full_name,
+            otp_code=otp_code,
+            expires_in_minutes=settings.auth_otp_expire_minutes,
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to send login OTP email: {exc}",
+        ) from exc
+
+    dev_otp = (
+        otp_code
+        if isinstance(email_service, NoOpEmailService)
+        and settings.app_env.lower() != "production"
+        else None
+    )
+    return LoginOtpChallengeResponse(
+        challenge_id=challenge.id,
+        masked_email=_mask_email(user.email),
+        expires_in_minutes=settings.auth_otp_expire_minutes,
+        message=f"A 6-digit verification code was sent to {_mask_email(user.email)}.",
+        dev_otp=dev_otp,
+    )
+
+
+@router.post(
+    "/verify-otp",
+    response_model=AuthTokenResponse,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
+def verify_login_otp(
+    payload: VerifyOtpRequest,
+    auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+) -> AuthTokenResponse:
+    """Verify the 6-digit email OTP (3 failures lock account for 15 min) and issue JWT."""
+    outcome, user, retry_after, remaining = auth_repo.verify_email_otp_challenge(
+        challenge_id=payload.challenge_id,
+        otp_hash=hash_refresh_token(payload.otp_code),
+        max_attempts=settings.auth_max_failed_attempts,
+        lockout_minutes=settings.auth_lockout_minutes,
+    )
+    if outcome == "locked":
+        _raise_locked(retry_after or settings.auth_lockout_minutes * 60)
+    if outcome == "invalid_otp":
+        rem = remaining if remaining is not None else 1
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                f"Invalid verification code. {rem} attempt(s) remaining "
+                f"before {settings.auth_lockout_minutes}-minute lockout."
+            ),
+        )
+    if outcome != "verified" or user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired OTP challenge. Please sign in again.",
+        )
+    return _issue_token_pair(user=user, auth_repo=auth_repo, settings=settings)
+
+
+@router.post(
+    "/resend-otp",
+    response_model=LoginOtpChallengeResponse,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
+def resend_login_otp(
+    payload: ResendOtpRequest,
+    auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
+    settings: Settings = Depends(get_app_settings),  # noqa: B008
+    email_service: EmailServiceProtocol = Depends(get_email_service),  # noqa: B008
+) -> LoginOtpChallengeResponse:
+    """Resend a fresh 6-digit login OTP after a 30-second cooldown."""
+    otp_code = _generate_otp_code()
+    outcome, challenge, wait_sec = auth_repo.resend_email_otp_challenge(
+        challenge_id=payload.challenge_id,
+        new_otp_hash=hash_refresh_token(otp_code),
+        expires_at=datetime.now(UTC) + timedelta(minutes=settings.auth_otp_expire_minutes),
+    )
+    if outcome == "locked":
+        _raise_locked(wait_sec or settings.auth_lockout_minutes * 60)
+    if outcome == "cooldown":
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {wait_sec or 30}s before requesting another OTP.",
+            headers={"Retry-After": str(wait_sec or 30)},
+        )
+    if outcome != "ok" or challenge is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP session expired or invalid. Please sign in again.",
+        )
+    try:
+        email_service.send_login_otp(
+            to_email=challenge.email,
+            full_name=challenge.full_name,
+            otp_code=otp_code,
+            expires_in_minutes=settings.auth_otp_expire_minutes,
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to resend login OTP email: {exc}",
+        ) from exc
+
+    dev_otp = (
+        otp_code
+        if isinstance(email_service, NoOpEmailService)
+        and settings.app_env.lower() != "production"
+        else None
+    )
+    return LoginOtpChallengeResponse(
+        challenge_id=challenge.id,
+        masked_email=_mask_email(challenge.email),
+        expires_in_minutes=settings.auth_otp_expire_minutes,
+        message=f"A new 6-digit verification code was sent to {_mask_email(challenge.email)}.",
+        dev_otp=dev_otp,
+    )
 
 
 @router.post("/refresh", response_model=AuthTokenResponse)
@@ -276,7 +481,11 @@ def update_current_user(
     return _to_user_out(user)
 
 
-@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+@router.post(
+    "/forgot-password",
+    response_model=ForgotPasswordResponse,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
 def forgot_password(
     payload: ForgotPasswordRequest,
     auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
@@ -303,7 +512,11 @@ def forgot_password(
     )
 
 
-@router.post("/reset-password", response_model=ResetPasswordResponse)
+@router.post(
+    "/reset-password",
+    response_model=ResetPasswordResponse,
+    dependencies=[Depends(rate_limit("auth_write", capacity=10, refill_per_minute=15))],
+)
 def reset_password(
     payload: ResetPasswordRequest,
     auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008

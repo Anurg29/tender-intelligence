@@ -1,4 +1,5 @@
 import logging
+import re
 from uuid import UUID
 
 import httpx
@@ -13,6 +14,69 @@ from app.schemas.rag import ComplianceRuleOut, RagQueryResponse
 
 logger = logging.getLogger(__name__)
 
+_QUERY_STOPWORDS = {
+    "what",
+    "which",
+    "where",
+    "when",
+    "does",
+    "this",
+    "that",
+    "with",
+    "from",
+    "have",
+    "about",
+    "there",
+    "the",
+    "for",
+    "and",
+    "are",
+    "can",
+    "how",
+    "why",
+    "you",
+    "our",
+    "should",
+    "could",
+    "would",
+    "please",
+    "tell",
+    "give",
+}
+
+
+def filter_and_rerank_hits(
+    *,
+    question: str,
+    hits: list[VectorChunkMatch],
+    min_cosine_similarity: float = 0.0,
+) -> list[VectorChunkMatch]:
+    """Filter low-cosine noise chunks and boost chunks matching asked procurement terms."""
+    if not hits:
+        return []
+
+    q_terms = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", question.lower())
+        if len(tok) > 2 and tok not in _QUERY_STOPWORDS
+    }
+    scored: list[tuple[float, VectorChunkMatch]] = []
+    for hit in hits:
+        body_l = f"{hit.section_path or ''} {hit.content}".lower()
+        overlap = sum(1 for tok in q_terms if tok in body_l)
+        if (
+            min_cosine_similarity > 0.0
+            and hit.cosine_similarity is not None
+            and hit.cosine_similarity < min_cosine_similarity
+            and overlap == 0
+        ):
+            continue
+        boost = hit.score + (0.015 * overlap) + (0.01 * (hit.cosine_similarity or 0.0))
+        scored.append((boost, hit))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [hit for _, hit in scored]
+
 
 def run_rag_agent(
     *,
@@ -23,8 +87,13 @@ def run_rag_agent(
     hits: list[VectorChunkMatch],
     provider: LlmProviderProtocol,
     ingestion_repo: IngestionRepositoryProtocol | None = None,
+    fallback_providers: list[LlmProviderProtocol] | None = None,
+    min_cosine_similarity: float = 0.0,
+    max_citations: int | None = None,
+    max_handoffs: int = 3,
 ) -> RagQueryResponse:
-    """Execute end-to-end guarded RAG pipeline (Input Gate -> Law Rules -> LLM -> Verifier)."""
+    """Execute 4-stage guarded handoff (Input Router -> Reranker -> Specialist LLM -> Verifier)."""
+    # Stage 1: Guardrail & Intent Router Agent
     in_check = check_input_guardrails(question)
     if not in_check.allowed:
         if ingestion_repo is not None:
@@ -45,7 +114,16 @@ def run_rag_agent(
             provider_used="guardrail",
         )
 
-    if not hits:
+    # Stage 2: Evidence Relevance Gate & Clause Reranker Agent
+    filtered_hits = filter_and_rerank_hits(
+        question=in_check.sanitized_question,
+        hits=hits,
+        min_cosine_similarity=min_cosine_similarity,
+    )
+    if max_citations is not None:
+        filtered_hits = filtered_hits[:max_citations]
+
+    if not filtered_hits:
         return RagQueryResponse(
             status="insufficient_evidence",
             answer="Insufficient authorized evidence was found in the current document versions.",
@@ -54,38 +132,56 @@ def run_rag_agent(
             provider_used="retrieval_gate",
         )
 
-    matched_rules = match_applicable_rules(question=in_check.sanitized_question, hits=hits)
+    matched_rules = match_applicable_rules(
+        question=in_check.sanitized_question, hits=filtered_hits
+    )
     user_prompt = build_grounded_user_prompt(
         question=in_check.sanitized_question,
-        hits=hits,
+        hits=filtered_hits,
         rules=matched_rules,
+        intent=in_check.intent,
     )
 
-    flags = list(in_check.flags)
-    used_provider = provider
-    try:
-        raw_payload = provider.generate_structured_answer(
-            system_prompt=TENDER_GUARD_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            question=in_check.sanitized_question,
-            hits=hits,
-            rules=matched_rules,
-        )
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
-        logger.warning("Primary LLM provider %s failed cleanly; falling back: %s", provider, exc)
+    # Stage 3: Specialist Synthesis Agent with bounded provider fallback handoff
+    flags = [*in_check.flags, f"route:{in_check.intent}"]
+    candidates: list[LlmProviderProtocol] = [provider, *(fallback_providers or [])]
+    if not any(isinstance(c, ExtractiveFallbackProvider) for c in candidates):
+        candidates.append(ExtractiveFallbackProvider())
+    candidates = candidates[: max(1, max_handoffs)]
+
+    used_provider = candidates[-1]
+    raw_payload: dict[str, object] | None = None
+    for idx, candidate in enumerate(candidates):
+        try:
+            raw_payload = candidate.generate_structured_answer(
+                system_prompt=TENDER_GUARD_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                question=in_check.sanitized_question,
+                hits=filtered_hits,
+                rules=matched_rules,
+            )
+            used_provider = candidate
+            if idx > 0:
+                flags.append("llm_handoff_fallback")
+            break
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            logger.warning("LLM provider %s failed; handing off: %s", candidate, exc)
+
+    if raw_payload is None:
         flags.append("llm_fallback_extractive")
         used_provider = ExtractiveFallbackProvider()
         raw_payload = used_provider.generate_structured_answer(
             system_prompt=TENDER_GUARD_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             question=in_check.sanitized_question,
-            hits=hits,
+            hits=filtered_hits,
             rules=matched_rules,
         )
 
+    # Stage 4: Fail-Closed Output Verifier Agent
     verified = verify_grounded_output(
         raw_payload=raw_payload,
-        valid_hits=hits,
+        valid_hits=filtered_hits,
         matched_rules=matched_rules,
         initial_flags=flags,
     )

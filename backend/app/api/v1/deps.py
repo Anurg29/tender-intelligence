@@ -30,6 +30,11 @@ from app.repositories.reporting_repo import (
 from app.repositories.tender_repo import SqlAlchemyTenderRepository, TenderRepositoryProtocol
 from app.repositories.website_repo import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
 from app.repositories.workflow_repo import SqlAlchemyWorkflowRepository, WorkflowRepositoryProtocol
+from app.services.email_service import (
+    EmailServiceProtocol,
+    NoOpEmailService,
+    ResendEmailService,
+)
 from app.storage.object_store import (
     LocalDiskObjectStorage,
     ObjectStorageProtocol,
@@ -306,4 +311,21 @@ def get_http_client(request: Request) -> SafeHttpClient:
         user_agent=settings.crawl_user_agent,
     )
     request.app.state.http_client = created
+    return created
+
+
+def get_email_service(request: Request) -> EmailServiceProtocol:
+    override = getattr(request.app.state, "email_service", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    settings = get_app_settings(request)
+    api_key = settings.effective_resend_api_key
+    if api_key:
+        created: EmailServiceProtocol = ResendEmailService(
+            api_key=api_key,
+            from_email=settings.resend_from_email,
+        )
+    else:
+        created = NoOpEmailService()
+    request.app.state.email_service = created
     return created

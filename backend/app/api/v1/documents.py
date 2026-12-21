@@ -34,6 +34,7 @@ from app.api.v1.deps import (
 from app.api.v1.helpers import build_eligibility_out, to_tender_out
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
+from app.core.rate_limit import rate_limit
 from app.domain.bid_builder import (
     build_bid_packet_sections,
     extract_required_documents_from_chunks,
@@ -62,6 +63,7 @@ from app.schemas.rag import ComplianceRuleOut
 from app.schemas.workflow import DocumentCategory, DocumentExcerptOut
 from app.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 from app.workers.pdf_indexer import (
+    InvalidPdfError,
     NoExtractableTextError,
     UploadTooLargeError,
     index_pdf_file_batched,
@@ -125,7 +127,12 @@ def request_signed_pdf_upload_url(
     return SignedUploadOut(**info)
 
 
-@router.post("/upload", response_model=DocumentUploadResultOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=DocumentUploadResultOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("documents_upload", capacity=4, refill_per_minute=8))],
+)
 def upload_and_index_pdf(
     tender_id: UUID = Form(...),  # noqa: B008
     file: UploadFile = File(...),  # noqa: B008
@@ -197,6 +204,7 @@ def upload_and_index_pdf(
             embed_fn=embed_fn,
             ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
+            max_pages=settings.max_pdf_pages,
             replaces_document_id=replaces_document_id,
             document_category=resolved_category,
             extracted_tender_summary=extracted.to_snapshot(),
@@ -232,7 +240,7 @@ def upload_and_index_pdf(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=str(exc),
         ) from exc
-    except NoExtractableTextError as exc:
+    except (InvalidPdfError, NoExtractableTextError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
@@ -246,6 +254,7 @@ def upload_and_index_pdf(
     "/analyze-upload",
     response_model=AnalyzeUploadResultOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("documents_upload", capacity=4, refill_per_minute=8))],
 )
 def upload_and_analyze_tender_pdf(
     request: Request,
@@ -341,6 +350,7 @@ def upload_and_analyze_tender_pdf(
             embed_fn=embed_fn,
             ocr_fn=ocr_fn,
             batch_size=settings.pdf_index_batch_size,
+            max_pages=settings.max_pdf_pages,
             document_category=extracted.document_category,
             extracted_tender_summary=extracted.to_snapshot(),
         )
@@ -477,7 +487,7 @@ def upload_and_analyze_tender_pdf(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=str(exc),
         ) from exc
-    except NoExtractableTextError as exc:
+    except (InvalidPdfError, NoExtractableTextError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),

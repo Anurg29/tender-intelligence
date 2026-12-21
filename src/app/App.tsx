@@ -76,6 +76,7 @@ function viewFromPath(pathname: string): WorkspaceView {
 
 export function App() {
   const [sess, setSess] = useState<StoredSession | null>(() => sessionStore.get());
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [authScreen, setAuthScreen] = useState<"" | "login" | "register">(() => {
     if (sessionStore.get()) return "";
     const pathname = window.location.pathname;
@@ -143,8 +144,19 @@ export function App() {
       }
     };
     window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
+    const handleExpired = () => {
+      sessionStore.clear();
+      setSess(null);
+      setUser(null);
+      setSessionExpiredNotice(true);
+      navigateAuth("login");
+    };
+    window.addEventListener("tender-intel:session-expired", handleExpired);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("tender-intel:session-expired", handleExpired);
+    };
+  }, [navigateAuth]);
 
   useEffect(() => {
     if (!sess) return;
@@ -283,8 +295,13 @@ export function App() {
       return (
         <AuthPage
           initialMode={authScreen}
-          onBack={() => navigateAuth("")}
+          sessionExpiredNotice={sessionExpiredNotice}
+          onBack={() => {
+            setSessionExpiredNotice(false);
+            navigateAuth("");
+          }}
           onSuccess={(newSess) => {
+            setSessionExpiredNotice(false);
             setSess(newSess);
             setUser(newSess.user);
             setAuthScreen("");

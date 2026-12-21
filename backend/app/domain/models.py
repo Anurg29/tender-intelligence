@@ -118,6 +118,20 @@ class UserRecord:
     email_verified_at: datetime | None = None
     last_password_changed_at: datetime | None = None
     mfa_enabled: bool = False
+    failed_login_attempts: int = 0
+    locked_until: datetime | None = None
+
+
+@dataclass(slots=True)
+class EmailOtpChallengeRecord:
+    id: UUID
+    organization_id: UUID
+    user_id: UUID
+    email: str
+    full_name: str
+    expires_at: datetime
+    attempt_count: int = 0
+    created_at: datetime | None = None
 
 
 @dataclass(slots=True)

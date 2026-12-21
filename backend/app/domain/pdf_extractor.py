@@ -10,6 +10,10 @@ import pymupdf
 from app.domain.categorizer import classify_tender_category, extract_msme_signals
 from app.domain.rules import collapse_whitespace, normalize_tender_reference
 
+
+class InvalidPdfError(ValueError):
+    """Raised when an upload fails magic-byte check, is encrypted, corrupt, or oversized."""
+
 _INDIAN_STATES: tuple[str, ...] = (
     "Andhra Pradesh",
     "Arunachal Pradesh",
@@ -272,7 +276,16 @@ def extract_tender_metadata_from_pdf(
     """Parse initial pages of an uploaded PDF to auto-populate tender fields & clauses."""
     pages: list[tuple[int, str]] = []
     first_page_raw = ""
-    with pymupdf.open(str(file_path)) as pdf:  # type: ignore[no-untyped-call]
+    try:
+        pdf_ctx = pymupdf.open(str(file_path))  # type: ignore[no-untyped-call]
+    except Exception as exc:
+        raise InvalidPdfError(f"Could not open PDF file: {exc}") from exc
+
+    with pdf_ctx as pdf:
+        if getattr(pdf, "is_encrypted", False) or getattr(pdf, "needs_pass", False):
+            raise InvalidPdfError(
+                "Uploaded PDF is password-protected or encrypted; decrypt it before uploading."
+            )
         for idx, page in enumerate(pdf, start=1):
             if idx > max_scan_pages:
                 break

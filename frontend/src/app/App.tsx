@@ -51,6 +51,7 @@ type WorkspaceView =
 
 export function App() {
   const [sess, setSess] = useState<StoredSession | null>(() => sessionStore.get());
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [authScreen, setAuthScreen] = useState<"" | "login" | "register">("");
   const [view, setView] = useState<WorkspaceView>("dashboard");
   const [detailTab, setDetailTab] = useState<string>("overview");
@@ -116,6 +117,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const handleExpired = () => {
+      sessionStore.clear();
+      setSess(null);
+      setUser(null);
+      setSessionExpiredNotice(true);
+      setAuthScreen("login");
+    };
+    window.addEventListener("tender-intel:session-expired", handleExpired);
+    return () => window.removeEventListener("tender-intel:session-expired", handleExpired);
+  }, []);
+
+  useEffect(() => {
     if (sess) void loadWorkspace();
   }, [sess, loadWorkspace]);
 
@@ -174,8 +187,13 @@ export function App() {
       return (
         <AuthPage
           initialMode={authScreen}
-          onBack={() => setAuthScreen("")}
+          sessionExpiredNotice={sessionExpiredNotice}
+          onBack={() => {
+            setSessionExpiredNotice(false);
+            setAuthScreen("");
+          }}
           onSuccess={(newSess) => {
+            setSessionExpiredNotice(false);
             setSess(newSess);
             setUser(newSess.user);
             setAuthScreen("");

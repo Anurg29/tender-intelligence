@@ -26,6 +26,17 @@ export interface AuthTokenResponse {
   user: User;
 }
 
+export interface LoginOtpChallengeResponse {
+  status: "otp_required";
+  challenge_id: string;
+  masked_email: string;
+  expires_in_minutes: number;
+  message: string;
+  dev_otp?: string | null;
+}
+
+export type LoginResponse = AuthTokenResponse | LoginOtpChallengeResponse;
+
 export interface PastProjectItem {
   title: string;
   client: string;

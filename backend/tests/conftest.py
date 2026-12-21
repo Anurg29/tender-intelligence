@@ -17,6 +17,7 @@ from app.domain.models import (
     CrawlJobRecord,
     DocumentRecord,
     DocumentVersionRecord,
+    EmailOtpChallengeRecord,
     OrganizationRecord,
     PortalRecord,
     SavedTenderSearchRecord,
@@ -51,6 +52,7 @@ class InMemoryAuthRepository:
         self.organizations: dict[UUID, OrganizationRecord] = {}
         self.refresh_tokens: dict[str, tuple[UUID, datetime, bool]] = {}
         self.reset_tokens: dict[str, tuple[UUID, datetime, bool]] = {}
+        self.otp_challenges: dict[UUID, dict[str, Any]] = {}
 
     def ensure_org(self, org_id: UUID, name: str = "Test Organization") -> OrganizationRecord:
         if org_id not in self.organizations:
@@ -192,6 +194,127 @@ class InMemoryAuthRepository:
             if uid == user.id and not revoked:
                 self.refresh_tokens[r_hash] = (uid, exp, True)
         return user
+
+    def record_failed_login_attempt(
+        self,
+        user_id: UUID,
+        *,
+        max_attempts: int,
+        lockout_minutes: int,
+    ) -> UserRecord | None:
+        user = self.users.get(user_id)
+        if user is None:
+            return None
+        now = datetime.now(UTC)
+        if user.locked_until is not None and user.locked_until <= now:
+            user.failed_login_attempts = 0
+            user.locked_until = None
+        user.failed_login_attempts += 1
+        if user.failed_login_attempts >= max_attempts:
+            user.locked_until = now + timedelta(minutes=lockout_minutes)
+        user.updated_at = now
+        return user
+
+    def clear_login_failures(self, organization_id: UUID, user_id: UUID) -> None:
+        user = self.get_user_by_id(organization_id, user_id)
+        if user is not None:
+            user.failed_login_attempts = 0
+            user.locked_until = None
+
+    def create_email_otp_challenge(
+        self,
+        *,
+        user: UserRecord,
+        otp_hash: str,
+        expires_at: datetime,
+    ) -> EmailOtpChallengeRecord:
+        now = datetime.now(UTC)
+        for ch in self.otp_challenges.values():
+            if ch["user_id"] == user.id and ch["used_at"] is None:
+                ch["used_at"] = now
+        cid = uuid4()
+        self.otp_challenges[cid] = {
+            "id": cid,
+            "organization_id": user.organization_id,
+            "user_id": user.id,
+            "otp_hash": otp_hash,
+            "attempt_count": 0,
+            "expires_at": expires_at,
+            "used_at": None,
+            "created_at": now,
+        }
+        return EmailOtpChallengeRecord(
+            id=cid,
+            organization_id=user.organization_id,
+            user_id=user.id,
+            email=user.email,
+            full_name=user.full_name,
+            expires_at=expires_at,
+            attempt_count=0,
+            created_at=now,
+        )
+
+    def verify_email_otp_challenge(
+        self,
+        *,
+        challenge_id: UUID,
+        otp_hash: str,
+        max_attempts: int,
+        lockout_minutes: int,
+    ) -> tuple[str, UserRecord | None, int | None, int | None]:
+        ch = self.otp_challenges.get(challenge_id)
+        now = datetime.now(UTC)
+        if ch is None or ch["used_at"] is not None or ch["expires_at"] <= now:
+            return "expired_or_missing", None, None, None
+        user = self.users.get(ch["user_id"])
+        if user is None or not user.is_active:
+            return "expired_or_missing", None, None, None
+        if user.locked_until is not None and user.locked_until > now:
+            return "locked", None, max(1, int((user.locked_until - now).total_seconds())), 0
+        if user.locked_until is not None and user.locked_until <= now:
+            user.failed_login_attempts = 0
+            user.locked_until = None
+        if ch["otp_hash"] != otp_hash:
+            ch["attempt_count"] += 1
+            user.failed_login_attempts += 1
+            if user.failed_login_attempts >= max_attempts or ch["attempt_count"] >= max_attempts:
+                user.locked_until = now + timedelta(minutes=lockout_minutes)
+                ch["used_at"] = now
+                return "locked", None, lockout_minutes * 60, 0
+            rem = max(0, max_attempts - max(user.failed_login_attempts, ch["attempt_count"]))
+            return "invalid_otp", None, None, rem
+        ch["used_at"] = now
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        user.email_verified_at = user.email_verified_at or now
+        user.last_login_at = now
+        user.updated_at = now
+        return "verified", user, None, None
+
+    def resend_email_otp_challenge(
+        self,
+        *,
+        challenge_id: UUID,
+        new_otp_hash: str,
+        expires_at: datetime,
+        cooldown_seconds: int = 30,
+    ) -> tuple[str, EmailOtpChallengeRecord | None, int | None]:
+        ch = self.otp_challenges.get(challenge_id)
+        now = datetime.now(UTC)
+        if ch is None or ch["used_at"] is not None or ch["expires_at"] <= now:
+            return "not_found", None, None
+        user = self.users.get(ch["user_id"])
+        if user is None or not user.is_active:
+            return "not_found", None, None
+        if user.locked_until is not None and user.locked_until > now:
+            return "locked", None, max(1, int((user.locked_until - now).total_seconds()))
+        elapsed = (now - ch["created_at"]).total_seconds()
+        if elapsed < cooldown_seconds:
+            return "cooldown", None, max(1, int(cooldown_seconds - elapsed))
+        ch["used_at"] = now
+        return "ok", self.create_email_otp_challenge(
+            user=user, otp_hash=new_otp_hash, expires_at=expires_at
+        ), None
 
 
 class InMemoryTenderRepository:

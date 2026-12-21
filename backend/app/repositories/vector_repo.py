@@ -16,6 +16,7 @@ class VectorChunkMatch:
     content: str
     metadata: dict[str, Any]
     score: float
+    cosine_similarity: float | None = None
 
 
 class SqlAlchemyVectorRepository:
@@ -74,6 +75,7 @@ class SqlAlchemyVectorRepository:
                 content=str(row["content"]),
                 metadata=dict(row["metadata"] or {}),
                 score=float(row["score"]),
+                cosine_similarity=float(row["score"]),
             )
             for row in rows
         ]
@@ -141,7 +143,8 @@ class SqlAlchemyVectorRepository:
                 c.section_path,
                 c.content,
                 c.metadata,
-                f.rrf_score AS score
+                f.rrf_score AS score,
+                (1 - (c.embedding <=> CAST(:query_vec AS vector)))::float AS cosine_similarity
             FROM fused f
             JOIN public.document_chunks c ON c.id = f.chunk_id
             ORDER BY f.rrf_score DESC
@@ -171,6 +174,7 @@ class SqlAlchemyVectorRepository:
                 content=str(row["content"]),
                 metadata=dict(row["metadata"] or {}),
                 score=float(row["score"]),
+                cosine_similarity=float(row["cosine_similarity"]),
             )
             for row in rows
         ]

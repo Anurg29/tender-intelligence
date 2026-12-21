@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.agents.guardrails import check_input_guardrails
-from app.agents.llm_provider import LlmProviderProtocol, select_llm_provider
+from app.agents.llm_provider import LlmProviderProtocol, select_llm_provider_chain
 from app.agents.orchestrator import run_rag_agent
 from app.api.v1.deps import get_app_settings, get_db_session, get_ingestion_repo, get_query_embed_fn
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings
+from app.core.rate_limit import rate_limit
 from app.rag.embedder import EmbedFn
 from app.repositories.ingestion_repo import IngestionRepositoryProtocol
 from app.repositories.vector_repo import SqlAlchemyVectorRepository, VectorChunkMatch
@@ -17,7 +18,11 @@ from app.schemas.rag import RagQueryRequest, RagQueryResponse
 router = APIRouter(prefix="/rag", tags=["rag"])
 
 
-@router.post("/query", response_model=RagQueryResponse)
+@router.post(
+    "/query",
+    response_model=RagQueryResponse,
+    dependencies=[Depends(rate_limit("rag_query", capacity=8, refill_per_minute=20))],
+)
 def query_tender_evidence(
     payload: RagQueryRequest,
     request: Request,
@@ -30,9 +35,10 @@ def query_tender_evidence(
     """Run guarded RAG compliance agent with structured citations & Indian procurement laws."""
     # Pre-check input guardrail before spending embedding compute on adversarial prompts
     pre_check = check_input_guardrails(payload.question)
-    provider: LlmProviderProtocol = (
-        getattr(request.app.state, "llm_provider", None) or select_llm_provider(settings)
-    )
+    provider_chain = select_llm_provider_chain(settings)
+    override_provider = getattr(request.app.state, "llm_provider", None)
+    provider: LlmProviderProtocol = override_provider or provider_chain[0]
+    fallbacks = provider_chain if override_provider is not None else provider_chain[1:]
     if not pre_check.allowed:
         return run_rag_agent(
             organization_id=auth.organization_id,
@@ -70,7 +76,10 @@ def query_tender_evidence(
         user_id=auth.user_id,
         tender_id=payload.tender_id,
         question=payload.question,
-        hits=hits[: payload.max_citations],
+        hits=hits,
         provider=provider,
+        fallback_providers=fallbacks,
+        min_cosine_similarity=settings.rag_min_cosine_similarity,
+        max_citations=payload.max_citations,
         ingestion_repo=ingestion_repo,
     )
