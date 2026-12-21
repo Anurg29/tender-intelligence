@@ -1,9 +1,9 @@
 from collections.abc import Sequence
 
-from app.domain.eligibility import evaluate_tender_eligibility
 from app.domain.models import CompanyCertificateRecord, OrganizationRecord, TenderRecord
-from app.schemas.alerts import EligibilityCheckOut, TenderEligibilityOut
-from app.schemas.tender import TenderOut
+from app.modules.alerts.schemas import EligibilityCheckOut, TenderEligibilityOut
+from app.modules.eligibility.service import evaluate_tender_eligibility
+from app.modules.tenders.schemas import TenderOut
 
 
 def to_tender_out(record: TenderRecord) -> TenderOut:

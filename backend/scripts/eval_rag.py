@@ -8,15 +8,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from app.agents.llm_provider import (
+from app.core.config import get_settings
+from app.modules.ask_ai.llm_gateway import (
     ExtractiveFallbackProvider,
     LlmProviderProtocol,
     select_llm_provider,
 )
-from app.agents.orchestrator import run_rag_agent
-from app.agents.prompts import TENDER_GUARD_SYSTEM_PROMPT, build_grounded_user_prompt
-from app.core.config import get_settings
-from app.repositories.vector_repo import VectorChunkMatch
+from app.modules.ask_ai.orchestrator import run_rag_agent
+from app.modules.ask_ai.prompts import TENDER_GUARD_SYSTEM_PROMPT, build_grounded_user_prompt
+from app.modules.ask_ai.vector_repository import VectorChunkMatch
 
 
 @dataclass(frozen=True, slots=True)

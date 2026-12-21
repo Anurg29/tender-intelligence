@@ -262,3 +262,28 @@ class SavedTenderSearchRecord:
     search_filters: dict[str, Any]
     alerts_enabled: bool
     created_at: datetime
+
+
+@dataclass(slots=True)
+class ProcessingJobRecord:
+    id: UUID
+    organization_id: UUID
+    tender_id: UUID | None
+    document_id: UUID | None
+    document_version_id: UUID | None
+    job_type: str
+    idempotency_key: str
+    job_status: str
+    progress_stage: str
+    progress_percent: int
+    payload: dict[str, Any]
+    attempt_count: int
+    max_attempts: int
+    next_run_at: datetime
+    locked_by: str | None
+    locked_at: datetime | None
+    heartbeat_at: datetime | None
+    lease_expires_at: datetime | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime

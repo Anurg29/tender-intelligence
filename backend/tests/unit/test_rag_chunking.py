@@ -1,4 +1,4 @@
-from app.rag.chunking import chunk_pages_structured
+from app.modules.documents.chunker import chunk_pages_structured
 
 
 def test_structure_aware_chunks_keep_heading_and_sentence_boundaries() -> None:

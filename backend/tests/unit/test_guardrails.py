@@ -1,13 +1,13 @@
 from uuid import uuid4
 
-from app.agents.guardrails import (
+from app.modules.ask_ai.guardrails import (
     check_input_guardrails,
     sanitize_untrusted_text,
     verify_grounded_output,
 )
-from app.agents.llm_provider import ExtractiveFallbackProvider, LlmProviderProtocol
-from app.agents.orchestrator import filter_and_rerank_hits, run_rag_agent
-from app.repositories.vector_repo import VectorChunkMatch
+from app.modules.ask_ai.llm_gateway import ExtractiveFallbackProvider, LlmProviderProtocol
+from app.modules.ask_ai.orchestrator import filter_and_rerank_hits, run_rag_agent
+from app.modules.ask_ai.vector_repository import VectorChunkMatch
 
 
 def test_input_guardrails_sanitize_xml_block_off_topic_and_mask_pii() -> None:

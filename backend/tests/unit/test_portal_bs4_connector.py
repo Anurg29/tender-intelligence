@@ -1,7 +1,7 @@
 import httpx
 
-from app.connectors.base import SafeHttpClient
-from app.connectors.portal_bs4 import ConfigurableBs4Connector
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.modules.websites.connectors.portal_bs4 import ConfigurableBs4Connector
 from tests.conftest import public_dns_resolver
 
 

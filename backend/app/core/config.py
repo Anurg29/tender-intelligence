@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     pdf_index_batch_size: int = Field(default=64, ge=8, le=512)
     rag_min_cosine_similarity: float = Field(default=0.28, ge=0.0, le=1.0)
     rate_limit_enabled: bool = True
+    sentry_dsn: str = Field(default="")
+    worker_poll_seconds: float = Field(default=5.0, ge=0.5, le=60.0)
+    worker_lease_seconds: int = Field(default=120, ge=15, le=1800)
     supabase_jwt_secret: str = Field(default="")
     jwt_expire_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=90)

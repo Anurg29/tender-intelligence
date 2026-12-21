@@ -4,8 +4,8 @@ from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from app.core.config import get_settings
-from app.db import models as _models  # noqa: F401  # ensure all ORM models register on Base.metadata
-from app.db.base import Base
+from app.shared.database import models as _models  # noqa: F401  # ensure all ORM models register on Base.metadata
+from app.shared.database.base import Base
 
 config = context.config
 

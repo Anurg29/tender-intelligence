@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.services.email_service import ResendEmailService
+from app.shared.email.resend_client import ResendEmailService
 from tests.conftest import InMemoryAuthRepository, InMemoryOrgRepository
 
 

@@ -5,18 +5,22 @@ import pytest
 from sqlalchemy import text
 
 from app.core.auth import hash_password
-from app.db.base import create_db_engine, create_session_factory, set_organization_context
-from app.db.models import DocumentChunk, Organization
-from app.repositories.auth_repo import SqlAlchemyAuthRepository
-from app.repositories.bid_repo import SqlAlchemyBidRepository
-from app.repositories.category_repo import SqlAlchemyCategoryRepository
-from app.repositories.document_repo import SqlAlchemyDocumentRepository
-from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
-from app.repositories.org_repo import SqlAlchemyOrgRepository
-from app.repositories.reporting_repo import SqlAlchemyReportingRepository
-from app.repositories.tender_repo import SqlAlchemyTenderRepository
-from app.repositories.vector_repo import SqlAlchemyVectorRepository
-from app.repositories.website_repo import SqlAlchemyWebsiteRepository
+from app.modules.analytics.repository import SqlAlchemyReportingRepository
+from app.modules.ask_ai.vector_repository import SqlAlchemyVectorRepository
+from app.modules.auth.repository import SqlAlchemyAuthRepository
+from app.modules.bid_management.repository import SqlAlchemyBidRepository
+from app.modules.categories.repository import SqlAlchemyCategoryRepository
+from app.modules.documents.repository import SqlAlchemyDocumentRepository
+from app.modules.organizations.repository import SqlAlchemyOrgRepository
+from app.modules.tenders.repository import SqlAlchemyTenderRepository
+from app.modules.websites.ingestion_repository import SqlAlchemyIngestionRepository
+from app.modules.websites.repository import SqlAlchemyWebsiteRepository
+from app.shared.database.base import (
+    create_db_engine,
+    create_session_factory,
+    set_organization_context,
+)
+from app.shared.database.models import DocumentChunk, Organization
 
 TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "")
 

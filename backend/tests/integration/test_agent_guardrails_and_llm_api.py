@@ -8,13 +8,13 @@ import pymupdf
 import respx
 from fastapi.testclient import TestClient
 
-from app.agents.llm_provider import GeminiLlmProvider, GroqLlmProvider
-from app.agents.policy_rules import MatchedComplianceRule
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
 from app.main import create_app
-from app.repositories.vector_repo import VectorChunkMatch
-from app.storage.object_store import LocalDiskObjectStorage
+from app.modules.ask_ai.llm_gateway import GeminiLlmProvider, GroqLlmProvider
+from app.modules.ask_ai.policy_rules import MatchedComplianceRule
+from app.modules.ask_ai.vector_repository import VectorChunkMatch
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.shared.storage.object_store import LocalDiskObjectStorage
 from tests.conftest import (
     InMemoryAuthRepository,
     InMemoryBidRepository,

@@ -5,8 +5,8 @@ import pytest
 import respx
 
 from app.core.config import Settings
-from app.rag import embedder
-from app.rag.embedder import (
+from app.infrastructure.ai import embeddings as embedder
+from app.infrastructure.ai.embeddings import (
     EmbeddingError,
     default_passage_embedder,
     default_query_embedder,

@@ -5,37 +5,51 @@ from fastapi import Depends, Request
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.connectors.base import SafeHttpClient
 from app.core.auth import AuthContext, get_auth_context
 from app.core.config import Settings, get_settings
-from app.db.base import set_organization_context
-from app.document_processing.ocr import build_trocr_recognizer
-from app.rag.embedder import EmbedFn, resolve_passage_embedder, resolve_query_embedder
-from app.repositories.auth_repo import AuthRepositoryProtocol, SqlAlchemyAuthRepository
-from app.repositories.bid_repo import BidRepositoryProtocol, SqlAlchemyBidRepository
-from app.repositories.category_repo import CategoryRepositoryProtocol, SqlAlchemyCategoryRepository
-from app.repositories.document_repo import (
-    DocumentRepositoryProtocol,
-    SqlAlchemyDocumentRepository,
+from app.infrastructure.ai.embeddings import (
+    EmbedFn,
+    resolve_passage_embedder,
+    resolve_query_embedder,
 )
-from app.repositories.ingestion_repo import (
-    IngestionRepositoryProtocol,
-    SqlAlchemyIngestionRepository,
+from app.infrastructure.queue.job_repository import JobRepositoryProtocol, SqlAlchemyJobRepository
+from app.modules.alerts.workflow_repository import (
+    SqlAlchemyWorkflowRepository,
+    WorkflowRepositoryProtocol,
 )
-from app.repositories.org_repo import OrganizationRepositoryProtocol, SqlAlchemyOrgRepository
-from app.repositories.reporting_repo import (
+from app.modules.analytics.repository import (
     ReportingRepositoryProtocol,
     SqlAlchemyReportingRepository,
 )
-from app.repositories.tender_repo import SqlAlchemyTenderRepository, TenderRepositoryProtocol
-from app.repositories.website_repo import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
-from app.repositories.workflow_repo import SqlAlchemyWorkflowRepository, WorkflowRepositoryProtocol
-from app.services.email_service import (
+from app.modules.auth.repository import AuthRepositoryProtocol, SqlAlchemyAuthRepository
+from app.modules.bid_management.repository import BidRepositoryProtocol, SqlAlchemyBidRepository
+from app.modules.categories.repository import (
+    CategoryRepositoryProtocol,
+    SqlAlchemyCategoryRepository,
+)
+from app.modules.documents.ocr import build_trocr_recognizer
+from app.modules.documents.repository import (
+    DocumentRepositoryProtocol,
+    SqlAlchemyDocumentRepository,
+)
+from app.modules.organizations.repository import (
+    OrganizationRepositoryProtocol,
+    SqlAlchemyOrgRepository,
+)
+from app.modules.tenders.repository import SqlAlchemyTenderRepository, TenderRepositoryProtocol
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.modules.websites.ingestion_repository import (
+    IngestionRepositoryProtocol,
+    SqlAlchemyIngestionRepository,
+)
+from app.modules.websites.repository import SqlAlchemyWebsiteRepository, WebsiteRepositoryProtocol
+from app.shared.database.base import set_organization_context
+from app.shared.email.resend_client import (
     EmailServiceProtocol,
     NoOpEmailService,
     ResendEmailService,
 )
-from app.storage.object_store import (
+from app.shared.storage.object_store import (
     LocalDiskObjectStorage,
     ObjectStorageProtocol,
     SupabaseObjectStorage,
@@ -215,6 +229,18 @@ def get_document_repo(
     if session is None:
         raise RuntimeError("Database session is not initialized.")
     return SqlAlchemyDocumentRepository(session)
+
+
+def get_job_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> JobRepositoryProtocol:
+    override = getattr(request.app.state, "job_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyJobRepository(session)
 
 
 def get_bid_repo(

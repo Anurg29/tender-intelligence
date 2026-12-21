@@ -3,10 +3,10 @@ from pathlib import Path
 import pymupdf
 from fastapi.testclient import TestClient
 
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
 from app.main import create_app
-from app.storage.object_store import LocalDiskObjectStorage
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.shared.storage.object_store import LocalDiskObjectStorage
 from tests.conftest import (
     InMemoryAuthRepository,
     InMemoryBidRepository,

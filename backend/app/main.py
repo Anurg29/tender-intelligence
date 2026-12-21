@@ -9,11 +9,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
 from app.api.v1.router import api_v1_router
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, trace_id_var
-from app.db.base import create_db_engine, create_session_factory
-from app.rag.embedder import EmbeddingError
+from app.infrastructure.ai.embeddings import EmbeddingError
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.shared.database.base import create_db_engine, create_session_factory
 
 logger = logging.getLogger(__name__)
 
