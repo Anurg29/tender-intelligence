@@ -7,9 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
-from app.domain.categorizer import DEFAULT_CATEGORY_SEEDS
 from app.domain.models import (
     BidPacketRecord,
     CategoryMasterRecord,
@@ -26,20 +24,26 @@ from app.domain.models import (
     UserRecord,
     WebsiteLinkRecord,
 )
-from app.domain.rules import can_transition_job, decode_tender_cursor, encode_tender_cursor
 from app.main import create_app
-from app.repositories.auth_repo import EmailAlreadyExistsError
-from app.repositories.category_repo import normalize_keywords
-from app.repositories.org_repo import apply_org_profile_updates
-from app.repositories.vector_repo import VectorChunkMatch
-from app.schemas.alerts import AlertItemOut, AlertsListOut
-from app.schemas.tender import (
+from app.modules.alerts.schemas import AlertItemOut, AlertsListOut
+from app.modules.ask_ai.vector_repository import VectorChunkMatch
+from app.modules.auth.repository import EmailAlreadyExistsError
+from app.modules.categories.repository import normalize_keywords
+from app.modules.eligibility.categorizer import DEFAULT_CATEGORY_SEEDS
+from app.modules.eligibility.rules import (
+    can_transition_job,
+    decode_tender_cursor,
+    encode_tender_cursor,
+)
+from app.modules.organizations.repository import apply_org_profile_updates
+from app.modules.tenders.schemas import (
     BudgetBracketSummaryOut,
     CategorySummaryOut,
     PortalSummaryOut,
     TenderSummaryOut,
 )
-from app.storage.object_store import LocalDiskObjectStorage
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.shared.storage.object_store import LocalDiskObjectStorage
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 

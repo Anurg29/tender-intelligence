@@ -1,4 +1,4 @@
-from app.domain.categorizer import classify_tender_category, extract_msme_signals
+from app.modules.eligibility.categorizer import classify_tender_category, extract_msme_signals
 
 
 def test_classify_tender_categories_across_sectors() -> None:

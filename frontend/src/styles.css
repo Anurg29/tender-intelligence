@@ -1,49 +1,55 @@
-:root {
-  --navy: #0f1e3e;
-  --navy-hover: #1a2d55;
-  --cobalt: #1e40af;
-  --indigo: #4f46e5;
-  --blue-soft: #eff6ff;
-  --canvas: #f8fafc;
-  --surface: #ffffff;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #475569;
-  --emerald: #16a34a;
-  --emerald-bg: #dcfce7;
-  --amber: #d97706;
-  --amber-bg: #fef3c7;
-  --red: #dc2626;
-  --red-bg: #fee2e2;
-  font-family: "Fira Sans", system-ui, -apple-system, sans-serif;
-  color: var(--text);
-  background: var(--canvas);
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --navy: #08242b;
+    --navy-hover: #0e343d;
+    --cobalt: #08695c;
+    --indigo: #0a6e62;
+    --mint: #5ec7b2;
+    --blue-soft: #e6f4f0;
+    --canvas: #e8f0ef;
+    --surface: #ffffff;
+    --border: #cfe0de;
+    --text: #0b252c;
+    --muted: #4b6369;
+    --emerald: #059669;
+    --emerald-bg: #dcfce7;
+    --amber: #d97706;
+    --amber-bg: #fef0c7;
+    --red: #dc2626;
+    --red-bg: #fee2e2;
+    font-family: "Fira Sans", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background: var(--canvas);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--text);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
 }
 
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  background: var(--canvas);
-  color: var(--text);
-}
-
+@layer components {
 .mono {
   font-family: "Fira Code", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-}
-
-button {
-  cursor: pointer;
 }
 
 /* Workspace Shell */
@@ -74,13 +80,14 @@ button {
 }
 
 .brand-icon {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  background: #0d353e;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   display: grid;
   place-items: center;
-  color: #fff;
+  color: #5ec7b2;
   flex-shrink: 0;
 }
 
@@ -92,7 +99,7 @@ button {
 
 .brand-sub {
   font-size: 11px;
-  color: #94a3b8;
+  color: #7ec9b8;
 }
 
 .side-nav {
@@ -107,7 +114,7 @@ button {
   width: 100%;
   border: 0;
   background: transparent;
-  color: #cbd5e1;
+  color: #c5d7db;
   padding: 10px 12px;
   border-radius: 10px;
   font-size: 14px;
@@ -121,9 +128,10 @@ button {
 }
 
 .side-btn.active {
-  background: linear-gradient(90deg, #2563eb, #4f46e5);
+  background: var(--indigo);
   color: #fff;
   font-weight: 600;
+  box-shadow: 0 2px 10px rgba(10, 110, 98, 0.3);
 }
 
 .side-badge {
@@ -164,8 +172,9 @@ button {
 }
 
 .topbar {
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: rgba(233, 241, 240, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid #cddcd9;
   padding: 12px 28px;
   display: flex;
   align-items: center;
@@ -182,8 +191,8 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #f1f5f9;
-  border: 1px solid var(--border);
+  background: #ffffff;
+  border: 1px solid #cddcd9;
   border-radius: 10px;
   padding: 8px 12px;
 }
@@ -251,7 +260,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 20px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 3px 14px rgba(8, 36, 43, 0.045);
 }
 
 .btn {
@@ -273,23 +282,23 @@ button {
 }
 
 .btn-primary {
-  background: linear-gradient(90deg, var(--cobalt), var(--indigo));
+  background: var(--cobalt);
   color: #fff;
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: #065348;
 }
 
 .btn-secondary {
   background: #fff;
-  border-color: var(--border);
-  color: var(--text);
+  border-color: #c7d7d5;
+  color: var(--navy);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background: #f2f7f6;
+  border-color: #9cbab5;
 }
 
 .btn-emerald {
@@ -308,8 +317,8 @@ button {
 }
 
 .pill-blue {
-  background: #dbeafe;
-  color: #1e40af;
+  background: #e6f4f0;
+  color: #08695c;
 }
 
 .pill-emerald {
@@ -335,14 +344,16 @@ button {
 /* Grids */
 .hero-banner {
   border-radius: 16px;
-  background: linear-gradient(110deg, #dbeafe 0%, #ede9fe 52%, #e0e7ff 100%);
-  border: 1px solid #c7d2fe;
-  padding: 20px 26px;
+  background: linear-gradient(120deg, #08242b 0%, #0b3640 65%, #08242b 100%);
+  border: 1px solid rgba(94, 199, 178, 0.2);
+  padding: 22px 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
   flex-wrap: wrap;
+  color: #ffffff;
+  box-shadow: 0 10px 28px rgba(8, 36, 43, 0.14);
 }
 
 .hero-steps {
@@ -442,7 +453,7 @@ button {
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  outline: 2px solid #93c5fd;
+  outline: 2px solid #5ec7b2;
   border-color: var(--cobalt);
 }
 
@@ -487,9 +498,9 @@ button {
 }
 
 .notice-info {
-  background: #dbeafe;
-  color: #1e3a8a;
-  border: 1px solid #bfdbfe;
+  background: #e6f4f0;
+  color: #084a41;
+  border: 1px solid #b5ddd4;
 }
 
 /* Marketing Landing Page */
@@ -585,5 +596,82 @@ button {
   }
   .mobile-nav button.active {
     color: #fff;
+  }
+}
+}
+
+/* Landing motion utilities */
+@keyframes ti-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes ti-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes ti-progress {
+  0% {
+    width: 12%;
+  }
+  100% {
+    width: 96%;
+  }
+}
+
+.ti-float {
+  animation: ti-float 5.5s ease-in-out infinite;
+}
+
+.ti-float-delayed {
+  animation: ti-float 6.5s ease-in-out 1.1s infinite;
+}
+
+.ti-cursor {
+  animation: ti-blink 1s step-end infinite;
+}
+
+.ti-progress-fill {
+  animation: ti-progress 2s ease-out forwards;
+}
+
+.ti-reveal {
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 650ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ti-reveal.ti-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ti-grid-pattern {
+  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ti-float,
+  .ti-float-delayed,
+  .ti-cursor,
+  .ti-progress-fill {
+    animation: none;
+  }
+  .ti-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
 }

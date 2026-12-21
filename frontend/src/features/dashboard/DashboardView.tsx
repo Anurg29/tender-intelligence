@@ -80,10 +80,10 @@ export function DashboardView({
     <>
       <div className="hero-banner">
         <div>
-          <h2 style={{ margin: "0 0 4px", fontSize: 20, color: "#0f1e3e" }}>
+          <h2 style={{ margin: "0 0 4px", fontSize: 20, color: "#ffffff" }}>
             AI-Powered Tender Intelligence
           </h2>
-          <p style={{ margin: 0, fontSize: 13, color: "#334155" }}>
+          <p style={{ margin: 0, fontSize: 13, color: "#b5cbd0" }}>
             Get grounded eligibility, checklists &amp; bid packets from any RFP — in seconds.
           </p>
         </div>
@@ -93,11 +93,12 @@ export function DashboardView({
             type="button"
             onClick={() => onNavigate("tenders")}
           >
-            <Search size={15} color="#1e40af" /> Search Tenders
+            <Search size={15} color="#08695c" /> Search Tenders
           </button>
           <button
             className="btn btn-primary"
             type="button"
+            style={{ background: "#0a6e62" }}
             onClick={() => onNavigate("upload")}
           >
             <FileUp size={15} /> Upload Tender PDF &amp; Analyze
@@ -105,48 +106,48 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* KPI Row matching Mockup 1 */}
+      {/* KPI Row */}
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-icon" style={{ background: "#dbeafe", color: "#1e40af" }}>
+          <div className="kpi-icon" style={{ background: "#e6f4f0", color: "#08695c" }}>
             <FileText size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>Total Tenders Tracked</div>
-            <strong className="mono" style={{ fontSize: 22 }}>
+            <div style={{ fontSize: 12, color: "#5c7076" }}>Total Tenders Tracked</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
               {summary?.total_tenders ?? tenders.length}
             </strong>
           </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-icon" style={{ background: "#ede9fe", color: "#6d28d9" }}>
+          <div className="kpi-icon" style={{ background: "#08242b", color: "#5ec7b2" }}>
             <CalendarClock size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>Closing Within 7 Days</div>
-            <strong className="mono" style={{ fontSize: 22 }}>
+            <div style={{ fontSize: 12, color: "#5c7076" }}>Closing Within 7 Days</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
               {summary?.closing_within_7_days ?? 0}
             </strong>
           </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-icon" style={{ background: "#dcfce7", color: "#15803d" }}>
+          <div className="kpi-icon" style={{ background: "#dcfce7", color: "#166534" }}>
             <CheckCircle2 size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>MSME EMD Exempt</div>
-            <strong className="mono" style={{ fontSize: 22 }}>
+            <div style={{ fontSize: 12, color: "#5c7076" }}>MSME EMD Exempt</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
               {summary?.msme_exempt_count ?? 0}
             </strong>
           </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-icon" style={{ background: "#fef3c7", color: "#b45309" }}>
+          <div className="kpi-icon" style={{ background: "#fef0c7", color: "#8a5300" }}>
             <FileCheck2 size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#64748b" }}>Vault Match Score</div>
-            <strong className="mono" style={{ fontSize: 22 }}>
+            <div style={{ fontSize: 12, color: "#5c7076" }}>Vault Match Score</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
               {eligibility ? `${eligibility.overall_score}%` : org?.gst_number ? "Ready" : "Setup"}
             </strong>
           </div>
@@ -176,7 +177,7 @@ export function DashboardView({
                       <span className="pill pill-amber">MSME EMD Exempt</span>
                     )}
                   </div>
-                  <h2 style={{ margin: "0 0 6px", fontSize: 20, color: "#0f1e3e" }}>
+                  <h2 style={{ margin: "0 0 6px", fontSize: 20, color: "#08242b" }}>
                     {active.title}
                   </h2>
                   <div style={{ fontSize: 13, color: "#64748b" }}>
@@ -259,7 +260,7 @@ export function DashboardView({
                       marginBottom: 8,
                     }}
                   >
-                    <strong style={{ fontSize: 14, color: "#0f1e3e" }}>Eligibility Status</strong>
+                    <strong style={{ fontSize: 14, color: "#08242b" }}>Eligibility Status</strong>
                     <span
                       className={`pill ${eligibility?.eligible ? "pill-emerald" : "pill-amber"}`}
                     >
@@ -373,8 +374,8 @@ export function DashboardView({
                       gap: 12,
                       padding: 12,
                       borderRadius: 10,
-                      border: `1px solid ${active?.id === tender.id ? "#3b82f6" : "#e2e8f0"}`,
-                      background: active?.id === tender.id ? "#eff6ff" : "#fff",
+                      border: `1px solid ${active?.id === tender.id ? "#0a6e62" : "#cfe0de"}`,
+                      background: active?.id === tender.id ? "#e6f4f0" : "#fff",
                       cursor: "pointer",
                     }}
                   >
@@ -401,13 +402,13 @@ export function DashboardView({
                 marginBottom: 12,
               }}
             >
-              <strong style={{ display: "flex", alignItems: "center", gap: 6, color: "#4f46e5" }}>
+              <strong style={{ display: "flex", alignItems: "center", gap: 6, color: "#08695c" }}>
                 <Sparkles size={16} /> AI Answer
               </strong>
               <button
                 type="button"
                 onClick={() => onNavigate("ask-ai")}
-                style={{ border: 0, background: "none", color: "#1e40af", fontSize: 12, fontWeight: 600 }}
+                style={{ border: 0, background: "none", color: "#08695c", fontSize: 12, fontWeight: 600 }}
               >
                 Full AI View →
               </button>
@@ -419,8 +420,8 @@ export function DashboardView({
               <div style={{ display: "grid", gap: 12 }}>
                 <div
                   style={{
-                    background: ragRes.status === "answered" ? "#f5f3ff" : "#fffbeb",
-                    border: "1px solid #ddd6fe",
+                    background: ragRes.status === "answered" ? "#eef6f4" : "#fffbeb",
+                    border: `1px solid ${ragRes.status === "answered" ? "#bddad3" : "#fde68a"}`,
                     borderRadius: 10,
                     padding: 12,
                     fontSize: 13.5,
@@ -440,7 +441,7 @@ export function DashboardView({
                       background: "#f8fafc",
                     }}
                   >
-                    <div className="mono" style={{ fontWeight: 600, color: "#1e40af", marginBottom: 4 }}>
+                    <div className="mono" style={{ fontWeight: 600, color: "#08695c", marginBottom: 4 }}>
                       Page {cit.page_number}
                       {cit.section_path ? ` · ${cit.section_path}` : ""}
                     </div>

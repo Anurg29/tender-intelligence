@@ -1,4 +1,4 @@
-import { DragEvent, useRef, useState } from "react";
+﻿import { DragEvent, useRef, useState } from "react";
 import {
   CheckCircle2,
   FileSearch,
@@ -59,7 +59,7 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
           Upload &amp; Analyze Tender Document
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13.5, color: "#64748b" }}>
@@ -79,8 +79,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
           style={{
-            border: `2px dashed ${dragging ? "#2563eb" : "#cbd5e1"}`,
-            background: dragging ? "#eff6ff" : "#f8fafc",
+            border: `2px dashed ${dragging ? "#0a6e62" : "#cbd5e1"}`,
+            background: dragging ? "#eef6f4" : "#f8fafc",
             borderRadius: 16,
             padding: "40px 24px",
             textAlign: "center",
@@ -95,8 +95,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
               width: 54,
               height: 54,
               borderRadius: 14,
-              background: "#dbeafe",
-              color: "#1e40af",
+              background: "#e6f4f0",
+              color: "#08695c",
               display: "grid",
               placeItems: "center",
             }}
@@ -104,7 +104,7 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
             <FileUp size={26} />
           </div>
           <div>
-            <strong style={{ fontSize: 17, color: "#0f1e3e", display: "block" }}>
+            <strong style={{ fontSize: 17, color: "#08242b", display: "block" }}>
               {uploading
                 ? "Analyzing PDF, Extracting Clauses & Scoring Eligibility..."
                 : "Drag & drop your Tender RFP / NIT PDF here"}
@@ -153,8 +153,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
           return (
             <div key={st.title} className="card" style={{ padding: 16 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                <Icon size={17} color="#1e40af" />
-                <strong style={{ fontSize: 14, color: "#0f1e3e" }}>{st.title}</strong>
+                <Icon size={17} color="#08695c" />
+                <strong style={{ fontSize: 14, color: "#08242b" }}>{st.title}</strong>
               </div>
               <p style={{ margin: 0, fontSize: 12.5, color: "#64748b", lineHeight: 1.45 }}>
                 {st.desc}

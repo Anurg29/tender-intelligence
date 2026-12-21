@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.rules import decode_tender_cursor, encode_tender_cursor
+from app.modules.eligibility.rules import decode_tender_cursor, encode_tender_cursor
 
 
 def test_cursor_roundtrip() -> None:

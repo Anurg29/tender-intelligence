@@ -1,7 +1,7 @@
 import pytest
 
-from app.rag.embedder import EmbeddingError
-from app.workers.pdf_indexer import _flush_chunk_batch
+from app.infrastructure.ai.embeddings import EmbeddingError
+from app.modules.documents.indexer import _flush_chunk_batch
 
 
 def test_indexing_refuses_placeholder_vectors() -> None:

@@ -4,7 +4,7 @@ import pymupdf
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.rag.embedder import EmbeddingError
+from app.infrastructure.ai.embeddings import EmbeddingError
 
 
 def _pdf(text: str) -> bytes:

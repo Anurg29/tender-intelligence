@@ -22,7 +22,13 @@ import { LandingPage } from "../features/landing/LandingPage";
 import { TenderDetailView } from "../features/tenders/TenderDetailView";
 import { TendersDiscoveryView } from "../features/tenders/TendersDiscoveryView";
 import { CompanyVaultView } from "../features/vault/CompanyVaultView";
-import { apiClient, sessionStore, type StoredSession, type TenderQueryParams } from "../lib/api-client";
+import {
+  ApiError,
+  apiClient,
+  sessionStore,
+  type StoredSession,
+  type TenderQueryParams,
+} from "../lib/api-client";
 import { formatTierLabel } from "../lib/formatters";
 import type {
   AlertItem,
@@ -49,11 +55,40 @@ type WorkspaceView =
   | "analytics"
   | "settings";
 
+const workspacePaths: Record<WorkspaceView, string> = {
+  dashboard: "/dashboard",
+  tenders: "/tenders",
+  upload: "/upload",
+  detail: "/tenders",
+  "ask-ai": "/ask-ai",
+  "bid-builder": "/bid-builder",
+  alerts: "/alerts",
+  analytics: "/analytics",
+  settings: "/settings",
+};
+
+function viewFromPath(pathname: string): WorkspaceView {
+  const match = Object.entries(workspacePaths).find(([, path]) =>
+    pathname === path || (path !== "/dashboard" && pathname.startsWith(`${path}/`)),
+  );
+  return (match?.[0] as WorkspaceView | undefined) ?? "dashboard";
+}
+
 export function App() {
   const [sess, setSess] = useState<StoredSession | null>(() => sessionStore.get());
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
-  const [authScreen, setAuthScreen] = useState<"" | "login" | "register">("");
-  const [view, setView] = useState<WorkspaceView>("dashboard");
+  const [authScreen, setAuthScreen] = useState<"" | "login" | "register">(() => {
+    if (sessionStore.get()) return "";
+    const pathname = window.location.pathname;
+    return pathname === "/register"
+      ? "register"
+      : pathname === "/login" || pathname === "/dashboard"
+        ? "login"
+        : "";
+  });
+  const [view, setView] = useState<WorkspaceView>(() =>
+    viewFromPath(window.location.pathname),
+  );
   const [detailTab, setDetailTab] = useState<string>("overview");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -73,9 +108,67 @@ export function App() {
   const [websites, setWebsites] = useState<WebsiteLink[]>([]);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [loadingList, setLoadingList] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
+
+  const navigate = useCallback((nextView: WorkspaceView, replace = false) => {
+    const path = workspacePaths[nextView];
+    if (window.location.pathname !== path) {
+      window.history[replace ? "replaceState" : "pushState"]({}, "", path);
+    }
+    setView(nextView);
+  }, []);
+
+  const navigateAuth = useCallback((mode: "" | "login" | "register") => {
+    setAuthScreen(mode);
+    const path = mode ? `/${mode}` : "/";
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, "", path);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (sessionStore.get()) {
+        setAuthScreen("");
+        setView(viewFromPath(window.location.pathname));
+      } else {
+        const pathname = window.location.pathname;
+        setAuthScreen(
+          pathname === "/register"
+            ? "register"
+            : pathname === "/login" || pathname === "/dashboard"
+              ? "login"
+              : "",
+        );
+        setView("dashboard");
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    const handleExpired = () => {
+      sessionStore.clear();
+      setSess(null);
+      setUser(null);
+      setSessionExpiredNotice(true);
+      navigateAuth("login");
+    };
+    window.addEventListener("tender-intel:session-expired", handleExpired);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("tender-intel:session-expired", handleExpired);
+    };
+  }, [navigateAuth]);
+
+  useEffect(() => {
+    if (!sess) return;
+    const pathname = window.location.pathname;
+    if (pathname === "/" || pathname === "/login" || pathname === "/register") {
+      navigate("dashboard", true);
+    }
+  }, [sess, navigate]);
 
   const loadWorkspace = useCallback(async () => {
     if (!sessionStore.get()) return;
+    setWorkspaceError("");
     try {
       let [u, o, cats, sum, tList, sug, webList, alList] = await Promise.all([
         apiClient.me(),
@@ -110,22 +203,20 @@ export function App() {
       if (firstTender) {
         setSelectedTender((prev) => prev ?? firstTender);
       }
-    } catch {
-      sessionStore.clear();
-      setSess(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        sessionStore.clear();
+        setSess(null);
+        setUser(null);
+        setOrg(null);
+        return;
+      }
+      setWorkspaceError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load workspace data. Please check backend connectivity.",
+      );
     }
-  }, []);
-
-  useEffect(() => {
-    const handleExpired = () => {
-      sessionStore.clear();
-      setSess(null);
-      setUser(null);
-      setSessionExpiredNotice(true);
-      setAuthScreen("login");
-    };
-    window.addEventListener("tender-intel:session-expired", handleExpired);
-    return () => window.removeEventListener("tender-intel:session-expired", handleExpired);
   }, []);
 
   useEffect(() => {
@@ -172,14 +263,31 @@ export function App() {
   function openTenderDetail(tender: Tender, tab = "overview") {
     setSelectedTender(tender);
     setDetailTab(tab);
-    setView("detail");
+    navigate("detail");
     void apiClient.recordActivity(tender.id, "viewed").catch(() => undefined);
   }
 
   function handleLogout() {
     sessionStore.clear();
     setSess(null);
-    setAuthScreen("");
+    setUser(null);
+    setOrg(null);
+    setCategories([]);
+    setSummary(null);
+    setTenders([]);
+    setNextCursor(null);
+    setHasMore(false);
+    setFilters({ limit: 20 });
+    setSuggestions([]);
+    setSelectedTender(null);
+    setLatestAnalysis(null);
+    setEligibility(null);
+    setBidPacket(null);
+    setWebsites([]);
+    setAlerts([]);
+    setSearchQuery("");
+    setWorkspaceError("");
+    navigateAuth("");
   }
 
   if (!sess) {
@@ -190,21 +298,22 @@ export function App() {
           sessionExpiredNotice={sessionExpiredNotice}
           onBack={() => {
             setSessionExpiredNotice(false);
-            setAuthScreen("");
+            navigateAuth("");
           }}
           onSuccess={(newSess) => {
             setSessionExpiredNotice(false);
             setSess(newSess);
             setUser(newSess.user);
             setAuthScreen("");
+            navigate("dashboard", true);
           }}
         />
       );
     }
     return (
       <LandingPage
-        onLoginClick={() => setAuthScreen("login")}
-        onRegisterClick={() => setAuthScreen("register")}
+        onLoginClick={() => navigateAuth("login")}
+        onRegisterClick={() => navigateAuth("register")}
       />
     );
   }
@@ -253,22 +362,23 @@ export function App() {
             const active =
               view === item.id || (view === "detail" && item.id === "tenders");
             return (
-              <button
+              <a
                 key={item.id}
-                type="button"
+                href={workspacePaths[item.id]}
                 className={`side-btn ${active ? "active" : ""}`}
-                onClick={() => {
+                onClick={(event) => {
+                  event.preventDefault();
                   if (item.id === "bid-builder" && selectedTender) {
                     openTenderDetail(selectedTender, "requirements");
                   } else {
-                    setView(item.id);
+                    navigate(item.id);
                   }
                 }}
               >
                 <Icon size={17} />
                 <span>{item.label}</span>
                 {item.badge ? <span className="side-badge">{item.badge}</span> : null}
-              </button>
+              </a>
             );
           })}
         </nav>
@@ -296,7 +406,7 @@ export function App() {
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                if (view !== "tenders") setView("tenders");
+                if (view !== "tenders") navigate("tenders");
               }}
               placeholder="Search tenders by title, ref no, or category..."
             />
@@ -304,7 +414,7 @@ export function App() {
           </div>
 
           <div className="topbar-actions">
-            <button className="icon-btn" type="button" onClick={() => setView("alerts")}>
+            <button className="icon-btn" type="button" onClick={() => navigate("alerts")}>
               <Bell size={17} />
               {alerts.length > 0 && <span className="dot">{alerts.length}</span>}
             </button>
@@ -312,7 +422,7 @@ export function App() {
               className="btn btn-secondary"
               type="button"
               style={{ padding: "6px 12px", fontSize: 13 }}
-              onClick={() => setView("settings")}
+              onClick={() => navigate("settings")}
             >
               {user?.full_name ?? "Account"}
             </button>
@@ -320,6 +430,22 @@ export function App() {
         </header>
 
         <main className="page-content">
+          {workspaceError && (
+            <div
+              className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-[#fecaca] bg-[#fee2e2] px-4 py-2.5 text-[13.5px] text-[#991b1b]"
+              role="alert"
+            >
+              <span>{workspaceError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: "4px 10px", fontSize: 12 }}
+                onClick={() => void loadWorkspace()}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {view === "dashboard" && (
             <DashboardView
               org={org}
@@ -335,7 +461,7 @@ export function App() {
                 if (target === "bid-builder" && selectedTender) {
                   openTenderDetail(selectedTender, "requirements");
                 } else {
-                  setView(target);
+                  navigate(target);
                 }
               }}
             />
@@ -352,7 +478,7 @@ export function App() {
               onFiltersChange={applyFilters}
               onLoadMore={loadMoreTenders}
               onOpenDetail={(t) => openTenderDetail(t, "overview")}
-              onOpenUpload={() => setView("upload")}
+              onOpenUpload={() => navigate("upload")}
               onLiveFeedSynced={loadWorkspace}
             />
           )}
@@ -370,7 +496,7 @@ export function App() {
                 setEligibility(result.eligibility);
                 setBidPacket(result.bid_packet);
                 setDetailTab("requirements");
-                setView("detail");
+                navigate("detail");
                 void apiClient.getSummary().then(setSummary).catch(() => undefined);
               }}
             />
@@ -382,8 +508,8 @@ export function App() {
               org={org}
               initialTab={detailTab}
               initialAnalysis={latestAnalysis}
-              onBack={() => setView("tenders")}
-              onOpenVault={() => setView("settings")}
+              onBack={() => navigate("tenders")}
+              onOpenVault={() => navigate("settings")}
             />
           )}
 
@@ -394,7 +520,7 @@ export function App() {
                 Browse live tenders or upload a tender PDF first, then click{" "}
                 <strong>Requirements &amp; Bid Maker</strong>.
               </p>
-              <button className="btn btn-primary" type="button" onClick={() => setView("tenders")}>
+              <button className="btn btn-primary" type="button" onClick={() => navigate("tenders")}>
                 Browse Live Tenders →
               </button>
             </div>
@@ -448,7 +574,7 @@ export function App() {
               key={item.id}
               type="button"
               className={active ? "active" : ""}
-              onClick={() => setView(item.id)}
+              onClick={() => navigate(item.id)}
             >
               <Icon size={17} />
               <span>{item.label}</span>

@@ -3,15 +3,19 @@ import logging
 import signal
 import time
 
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
-from app.db.base import create_db_engine, create_session_factory, set_organization_context
-from app.rag.embedder import resolve_passage_embedder
-from app.repositories.ingestion_repo import SqlAlchemyIngestionRepository
-from app.repositories.tender_repo import SqlAlchemyTenderRepository
-from app.repositories.website_repo import SqlAlchemyWebsiteRepository
-from app.workers.sync_service import sync_single_website
+from app.infrastructure.ai.embeddings import resolve_passage_embedder
+from app.modules.tenders.repository import SqlAlchemyTenderRepository
+from app.modules.websites.connectors.base import SafeHttpClient
+from app.modules.websites.ingestion_repository import SqlAlchemyIngestionRepository
+from app.modules.websites.repository import SqlAlchemyWebsiteRepository
+from app.modules.websites.sync_service import sync_single_website
+from app.shared.database.base import (
+    create_db_engine,
+    create_session_factory,
+    set_organization_context,
+)
 
 logger = logging.getLogger(__name__)
 

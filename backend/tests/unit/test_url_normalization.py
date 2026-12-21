@@ -1,4 +1,4 @@
-from app.domain.rules import canonicalize_url, normalize_tender_reference
+from app.modules.eligibility.rules import canonicalize_url, normalize_tender_reference
 
 
 def test_canonicalize_url_strips_tracking_and_fragments() -> None:

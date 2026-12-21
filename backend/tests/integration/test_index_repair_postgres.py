@@ -4,17 +4,21 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import func, select
 
-from app.db.base import create_db_engine, create_session_factory, set_organization_context
-from app.db.models import DocumentChunk, Organization
-from app.repositories.document_repo import SqlAlchemyDocumentRepository
-from app.repositories.tender_repo import SqlAlchemyTenderRepository
-from app.repositories.vector_repo import SqlAlchemyVectorRepository
-from app.workers.repair_index import (
+from app.modules.ask_ai.vector_repository import SqlAlchemyVectorRepository
+from app.modules.documents.repair_index import (
     count_zero_vectors,
     find_hidden_documents,
     fix_zero_vectors,
     restore_hidden_documents,
 )
+from app.modules.documents.repository import SqlAlchemyDocumentRepository
+from app.modules.tenders.repository import SqlAlchemyTenderRepository
+from app.shared.database.base import (
+    create_db_engine,
+    create_session_factory,
+    set_organization_context,
+)
+from app.shared.database.models import DocumentChunk, Organization
 
 TEST_DB_URL = os.getenv("TEST_DATABASE_URL", "")
 

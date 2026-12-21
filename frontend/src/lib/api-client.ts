@@ -5,10 +5,13 @@ import type {
   CategoryMaster,
   DocumentRecord,
   DocumentUploadResult,
+  FinalizeUploadRequest,
+  FinalizeUploadResult,
   LoginOtpChallengeResponse,
   LoginResponse,
   Organization,
   OrganizationTier,
+  ProcessingJob,
   RagQueryResponse,
   Tender,
   TenderEligibility,
@@ -76,10 +79,58 @@ function notifySessionExpired(): void {
   }
 }
 
+let refreshPromise: Promise<StoredSession | null> | null = null;
+
+async function refreshSession(refreshToken: string): Promise<StoredSession | null> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (!refreshRes.ok) {
+          notifySessionExpired();
+          return null;
+        }
+        const next = (await refreshRes.json()) as AuthTokenResponse;
+        const stored: StoredSession = {
+          access_token: next.access_token,
+          refresh_token: next.refresh_token,
+          user: next.user,
+        };
+        sessionStore.set(stored);
+        return stored;
+      } catch {
+        return null;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
 async function parseError(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { detail?: unknown };
     if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      const messages = body.detail
+        .map((item) => {
+          if (item && typeof item === "object" && "msg" in item) {
+            const loc = Array.isArray((item as { loc?: unknown }).loc)
+              ? (item as { loc: unknown[] }).loc.filter((part) => part !== "body").join(".")
+              : "";
+            const msg = String((item as { msg: unknown }).msg);
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return typeof item === "string" ? item : JSON.stringify(item);
+        })
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join(" | ");
+    }
     if (body.detail) return JSON.stringify(body.detail);
   } catch {
     // Fallback to HTTP status text
@@ -91,6 +142,7 @@ async function rawFetch(
   path: string,
   init: RequestInit = {},
   allowRefresh = true,
+  timeoutMs = 60_000,
 ): Promise<Response> {
   const current = sessionStore.get();
   const headers = new Headers(init.headers);
@@ -102,31 +154,58 @@ async function rawFetch(
     headers.set("Authorization", `Bearer ${current.access_token}`);
   }
 
-  const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
-  if (res.status === 401 && allowRefresh && !skipAuth && current?.refresh_token) {
-    const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: current.refresh_token }),
-    });
-    if (refreshRes.ok) {
-      const next = (await refreshRes.json()) as AuthTokenResponse;
-      sessionStore.set({
-        access_token: next.access_token,
-        refresh_token: next.refresh_token,
-        user: next.user,
-      });
-      return rawFetch(path, init, false);
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+  const onAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onAbort, { once: true });
     }
-    notifySessionExpired();
+  }
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(
+        "Request timed out. The deployed API may be waking up or still processing the document — please try again.",
+        408,
+      );
+    }
+    throw new ApiError(
+      "Could not reach the API server. Please verify the deployed backend is running and allows this origin (CORS).",
+      0,
+    );
+  } finally {
+    window.clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener("abort", onAbort);
+  }
+
+  if (res.status === 401 && allowRefresh && !skipAuth && current?.refresh_token) {
+    const refreshed = await refreshSession(current.refresh_token);
+    if (refreshed) {
+      return rawFetch(path, init, false, timeoutMs);
+    }
   } else if (res.status === 401 && !skipAuth && current?.access_token) {
     notifySessionExpired();
   }
   return res;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await rawFetch(path, init);
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs?: number,
+): Promise<T> {
+  const res = await rawFetch(path, init, true, timeoutMs);
   if (!res.ok) {
     const rawRetry = res.headers.get("Retry-After");
     const retryAfter = rawRetry && Number.isFinite(Number(rawRetry)) ? Number(rawRetry) : undefined;
@@ -176,7 +255,7 @@ export const apiClient = {
     email: string;
     password: string;
     full_name: string;
-    organization_name: string;
+    organization_name?: string;
   }) =>
     request<AuthTokenResponse>("/auth/register", {
       method: "POST",
@@ -241,8 +320,19 @@ export const apiClient = {
     const fd = new FormData();
     fd.append("tender_id", tenderId);
     fd.append("file", file);
-    return request<DocumentUploadResult>("/documents/upload", { method: "POST", body: fd });
+    return request<DocumentUploadResult>(
+      "/documents/upload",
+      { method: "POST", body: fd },
+      180_000,
+    );
   },
+  finalizeUpload: (payload: FinalizeUploadRequest) =>
+    request<FinalizeUploadResult>("/documents/finalize", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getDocumentJob: (jobId: string) =>
+    request<ProcessingJob>(`/documents/jobs/${jobId}`),
   analyzeUploadPdf: (
     file: File,
     opts?: { customTitle?: string; organizationTier?: OrganizationTier },
@@ -251,23 +341,36 @@ export const apiClient = {
     fd.append("file", file);
     if (opts?.customTitle?.trim()) fd.append("custom_title", opts.customTitle.trim());
     if (opts?.organizationTier) fd.append("organization_tier", opts.organizationTier);
-    return request<import("../types/api").AnalyzeUploadResult>("/documents/analyze-upload", {
-      method: "POST",
-      body: fd,
-    });
+    return request<import("../types/api").AnalyzeUploadResult>(
+      "/documents/analyze-upload",
+      {
+        method: "POST",
+        body: fd,
+      },
+      180_000,
+    );
   },
   downloadDocumentBlob: async (docId: string): Promise<Blob> => {
     const res = await rawFetch(`/documents/${docId}/download`);
-    if (!res.ok) throw new Error(await parseError(res));
+    if (!res.ok) throw new ApiError(await parseError(res), res.status);
     return res.blob();
   },
 
   // Hybrid RAG Q&A
-  queryRag: (payload: { tender_id?: string | null; question: string; max_citations?: number }) =>
-    request<RagQueryResponse>("/rag/query", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  queryRag: (payload: {
+    tender_id?: string | null;
+    question: string;
+    document_version_ids?: string[];
+    max_citations?: number;
+  }) =>
+    request<RagQueryResponse>(
+      "/rag/query",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      90_000,
+    ),
 
   // Resume-Maker Bid Packet Builder
   generateBid: (
@@ -281,7 +384,7 @@ export const apiClient = {
   getBid: (tenderId: string) => request<BidPacket>(`/bids/${tenderId}`),
   exportBidBlob: async (tenderId: string, format: "pdf" | "docx"): Promise<Blob> => {
     const res = await rawFetch(`/bids/${tenderId}/export?format=${format}`);
-    if (!res.ok) throw new Error(await parseError(res));
+    if (!res.ok) throw new ApiError(await parseError(res), res.status);
     return res.blob();
   },
 

@@ -9,8 +9,12 @@ export interface User {
   job_title?: string | null;
   preferred_language: string;
   notification_preferences: Record<string, boolean>;
+  avatar_storage_path?: string | null;
+  email_verified_at?: string | null;
+  mfa_enabled?: boolean;
   role: string;
   is_active: boolean;
+  last_login_at?: string | null;
   created_at: string;
 }
 
@@ -185,6 +189,40 @@ export interface DocumentUploadResult {
   document: DocumentRecord;
   pages_parsed: number;
   chunks_indexed: number;
+  deduplicated: boolean;
+}
+
+export interface FinalizeUploadRequest {
+  tender_id: string;
+  object_key: string;
+  storage_path: string;
+  filename: string;
+  sha256: string;
+  document_category?: string;
+  replaces_document_id?: string | null;
+  idempotency_key?: string | null;
+}
+
+export interface ProcessingJob {
+  id: string;
+  organization_id: string;
+  tender_id?: string | null;
+  document_id?: string | null;
+  document_version_id?: string | null;
+  job_type: string;
+  idempotency_key: string;
+  job_status: "queued" | "running" | "succeeded" | "failed" | "dead_letter" | string;
+  progress_stage: "uploaded" | "parsing" | "chunking" | "embedding" | "indexing" | "completed" | string;
+  progress_percent: number;
+  attempt_count: number;
+  max_attempts: number;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FinalizeUploadResult {
+  job: ProcessingJob;
   deduplicated: boolean;
 }
 

@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-from app.connectors.base import SafeHttpClient
 from app.core.config import Settings
 from app.main import create_app
+from app.modules.websites.connectors.base import SafeHttpClient
 from tests.conftest import (
     InMemoryAuthRepository,
     InMemoryCategoryRepository,

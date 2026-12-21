@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from app.connectors.base import SafeHttpClient
 from app.core.security import SSRFViolationError, validate_outbound_url
+from app.modules.websites.connectors.base import SafeHttpClient
 
 
 def _mock_resolver(host: str, _port: int | None) -> list[str]:
