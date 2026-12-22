@@ -19,10 +19,6 @@ import type {
 } from "../types/api";
 
 const STORAGE_KEY = "tender_intel.session";
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(
-  /\/+$/,
-  "",
-);
 
 export interface StoredSession {
   access_token: string;
@@ -47,74 +43,10 @@ export const sessionStore = {
   },
 };
 
-export class ApiError extends Error {
-  status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
-
-const AUTH_NO_REFRESH_PATHS = new Set([
-  "/auth/login",
-  "/auth/register",
-  "/auth/refresh",
-]);
-
-let refreshPromise: Promise<StoredSession | null> | null = null;
-
-async function refreshSession(refreshToken: string): Promise<StoredSession | null> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const refreshRes = await fetch(`${API_BASE_URL}/auth/refresh`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (!refreshRes.ok) {
-          sessionStore.clear();
-          return null;
-        }
-        const next = (await refreshRes.json()) as AuthTokenResponse;
-        const stored: StoredSession = {
-          access_token: next.access_token,
-          refresh_token: next.refresh_token,
-          user: next.user,
-        };
-        sessionStore.set(stored);
-        return stored;
-      } catch {
-        return null;
-      } finally {
-        refreshPromise = null;
-      }
-    })();
-  }
-  return refreshPromise;
-}
-
 async function parseError(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { detail?: unknown };
     if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) {
-      const messages = body.detail
-        .map((item) => {
-          if (item && typeof item === "object" && "msg" in item) {
-            const loc = Array.isArray((item as { loc?: unknown }).loc)
-              ? (item as { loc: unknown[] }).loc.filter((part) => part !== "body").join(".")
-              : "";
-            const msg = String((item as { msg: unknown }).msg);
-            return loc ? `${loc}: ${msg}` : msg;
-          }
-          return typeof item === "string" ? item : JSON.stringify(item);
-        })
-        .filter(Boolean);
-      if (messages.length > 0) return messages.join(" | ");
-    }
     if (body.detail) return JSON.stringify(body.detail);
   } catch {
     // Fallback to HTTP status text
@@ -126,70 +58,41 @@ async function rawFetch(
   path: string,
   init: RequestInit = {},
   allowRefresh = true,
-  timeoutMs = 60_000,
 ): Promise<Response> {
   const current = sessionStore.get();
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const skipAuth = AUTH_NO_REFRESH_PATHS.has(path);
-  if (current?.access_token && !skipAuth) {
+  if (current?.access_token) {
     headers.set("Authorization", `Bearer ${current.access_token}`);
   }
 
-  const controller = new AbortController();
-  const callerSignal = init.signal;
-  const onAbort = () => controller.abort();
-  if (callerSignal) {
-    if (callerSignal.aborted) {
-      controller.abort();
-    } else {
-      callerSignal.addEventListener("abort", onAbort, { once: true });
-    }
-  }
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE_URL}${path}`, {
-      ...init,
-      headers,
-      signal: controller.signal,
+  const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  if (res.status === 401 && allowRefresh && current?.refresh_token) {
+    const refreshRes = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: current.refresh_token }),
     });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(
-        "Request timed out. The deployed API may be waking up or still processing the document — please try again.",
-        408,
-      );
+    if (refreshRes.ok) {
+      const next = (await refreshRes.json()) as AuthTokenResponse;
+      sessionStore.set({
+        access_token: next.access_token,
+        refresh_token: next.refresh_token,
+        user: next.user,
+      });
+      return rawFetch(path, init, false);
     }
-    throw new ApiError(
-      "Could not reach the API server. Please verify the deployed backend is running and allows this origin (CORS).",
-      0,
-    );
-  } finally {
-    window.clearTimeout(timer);
-    if (callerSignal) callerSignal.removeEventListener("abort", onAbort);
-  }
-
-  if (res.status === 401 && allowRefresh && !skipAuth && current?.refresh_token) {
-    const refreshed = await refreshSession(current.refresh_token);
-    if (refreshed) {
-      return rawFetch(path, init, false, timeoutMs);
-    }
+    sessionStore.clear();
   }
   return res;
 }
 
-async function request<T>(
-  path: string,
-  init: RequestInit = {},
-  timeoutMs?: number,
-): Promise<T> {
-  const res = await rawFetch(path, init, true, timeoutMs);
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await rawFetch(path, init);
   if (!res.ok) {
-    throw new ApiError(await parseError(res), res.status);
+    throw new Error(await parseError(res));
   }
   return (await res.json()) as T;
 }
@@ -225,7 +128,7 @@ export const apiClient = {
     email: string;
     password: string;
     full_name: string;
-    organization_name?: string;
+    organization_name: string;
   }) =>
     request<AuthTokenResponse>("/auth/register", {
       method: "POST",
@@ -290,11 +193,7 @@ export const apiClient = {
     const fd = new FormData();
     fd.append("tender_id", tenderId);
     fd.append("file", file);
-    return request<DocumentUploadResult>(
-      "/documents/upload",
-      { method: "POST", body: fd },
-      180_000,
-    );
+    return request<DocumentUploadResult>("/documents/upload", { method: "POST", body: fd });
   },
   analyzeUploadPdf: (
     file: File,
@@ -304,36 +203,23 @@ export const apiClient = {
     fd.append("file", file);
     if (opts?.customTitle?.trim()) fd.append("custom_title", opts.customTitle.trim());
     if (opts?.organizationTier) fd.append("organization_tier", opts.organizationTier);
-    return request<import("../types/api").AnalyzeUploadResult>(
-      "/documents/analyze-upload",
-      {
-        method: "POST",
-        body: fd,
-      },
-      180_000,
-    );
+    return request<import("../types/api").AnalyzeUploadResult>("/documents/analyze-upload", {
+      method: "POST",
+      body: fd,
+    });
   },
   downloadDocumentBlob: async (docId: string): Promise<Blob> => {
     const res = await rawFetch(`/documents/${docId}/download`);
-    if (!res.ok) throw new ApiError(await parseError(res), res.status);
+    if (!res.ok) throw new Error(await parseError(res));
     return res.blob();
   },
 
   // Hybrid RAG Q&A
-  queryRag: (payload: {
-    tender_id?: string | null;
-    question: string;
-    document_version_ids?: string[];
-    max_citations?: number;
-  }) =>
-    request<RagQueryResponse>(
-      "/rag/query",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-      90_000,
-    ),
+  queryRag: (payload: { tender_id?: string | null; question: string; max_citations?: number }) =>
+    request<RagQueryResponse>("/rag/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Resume-Maker Bid Packet Builder
   generateBid: (
@@ -347,7 +233,7 @@ export const apiClient = {
   getBid: (tenderId: string) => request<BidPacket>(`/bids/${tenderId}`),
   exportBidBlob: async (tenderId: string, format: "pdf" | "docx"): Promise<Blob> => {
     const res = await rawFetch(`/bids/${tenderId}/export?format=${format}`);
-    if (!res.ok) throw new ApiError(await parseError(res), res.status);
+    if (!res.ok) throw new Error(await parseError(res));
     return res.blob();
   },
 

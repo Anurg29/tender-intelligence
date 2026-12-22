@@ -1,7 +1,7 @@
-﻿import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { AlertTriangle, BookOpenCheck, Scale, Send, ShieldAlert, Sparkles } from "lucide-react";
 import { apiClient } from "../../lib/api-client";
-import type { DocumentRecord, RagQueryResponse, Tender } from "../../types/api";
+import type { RagQueryResponse, Tender } from "../../types/api";
 
 interface Props {
   tenders: Tender[];
@@ -20,46 +20,16 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RagQueryResponse | null>(null);
-  const [docs, setDocs] = useState<DocumentRecord[]>([]);
-  const [loadingDocs, setLoadingDocs] = useState(false);
-  const [selectedDocVersionId, setSelectedDocVersionId] = useState("");
-
-  useEffect(() => {
-    setSelectedDocVersionId("");
-    setDocs([]);
-    if (!selectedTenderId) return;
-    let active = true;
-    setLoadingDocs(true);
-    apiClient
-      .listDocuments(selectedTenderId)
-      .then((list) => {
-        if (active) setDocs(list);
-      })
-      .catch(() => {
-        if (active) setDocs([]);
-      })
-      .finally(() => {
-        if (active) setLoadingDocs(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedTenderId]);
 
   async function ask(qText: string) {
-    const trimmed = qText.trim();
-    if (trimmed.length < 3) {
-      setError("Please enter at least 3 characters for your question.");
-      return;
-    }
+    if (!qText.trim()) return;
     setQuestion(qText);
     setBusy(true);
     setError("");
     try {
       const res = await apiClient.queryRag({
         tender_id: selectedTenderId || null,
-        question: trimmed,
-        document_version_ids: selectedDocVersionId ? [selectedDocVersionId] : undefined,
+        question: qText.trim(),
         max_citations: 5,
       });
       setResult(res);
@@ -78,7 +48,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
           Ask AI Procurement &amp; Compliance Agent
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -101,32 +71,6 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
           </select>
         </label>
 
-        {selectedTenderId && !loadingDocs && docs.some((d) => d.current_version_id) && (
-          <label className="field">
-            Scope to Specific Uploaded PDF (optional)
-            <select
-              value={selectedDocVersionId}
-              onChange={(e) => setSelectedDocVersionId(e.target.value)}
-            >
-              <option value="">All uploaded PDFs on this tender ({docs.length})</option>
-              {docs
-                .filter((d) => d.current_version_id)
-                .map((d) => (
-                  <option key={d.id} value={d.current_version_id ?? ""}>
-                    {d.filename} ({d.chunk_count} chunks)
-                  </option>
-                ))}
-            </select>
-          </label>
-        )}
-
-        {selectedTenderId && !loadingDocs && docs.length === 0 && (
-          <p style={{ margin: 0, fontSize: 12.5, color: "#92400e" }}>
-            No PDF document is uploaded for this tender yet. Upload one in the tender&apos;s{" "}
-            <strong>Documents</strong> tab for page-cited answers.
-          </p>
-        )}
-
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {SAMPLE_QUESTIONS.map((sq) => (
             <button
@@ -145,7 +89,6 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
           <input
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            minLength={3}
             placeholder="Ask anything about eligibility, turnover, EMD law, or required docs..."
             style={{
               flex: 1,
@@ -165,7 +108,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
       {result && (
         <div className="split-dashboard">
           <div style={{ display: "grid", gap: 16 }}>
-            <div className="card" style={{ background: "#eef6f4", borderColor: "#c4b5fd" }}>
+            <div className="card" style={{ background: "#f5f3ff", borderColor: "#c4b5fd" }}>
               <div
                 style={{
                   display: "flex",
@@ -177,7 +120,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <BookOpenCheck size={18} color="#0a6e62" />
+                  <BookOpenCheck size={18} color="#4f46e5" />
                   <strong>Structured Agent Answer</strong>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -202,7 +145,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
                     background: "rgba(255,255,255,0.75)",
                     borderRadius: 10,
                     padding: 12,
-                    border: "1px solid #b5ddd4",
+                    border: "1px solid #ddd6fe",
                   }}
                 >
                   <strong style={{ fontSize: 12, color: "#4338ca", display: "block", marginBottom: 6 }}>
@@ -238,7 +181,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
                 <strong
                   style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}
                 >
-                  <Scale size={16} color="#08695c" /> Applicable Procurement Laws &amp; Rules
+                  <Scale size={16} color="#1e40af" /> Applicable Procurement Laws &amp; Rules
                 </strong>
                 <div style={{ display: "grid", gap: 10 }}>
                   {result.compliance_rules.map((rule) => (
@@ -247,8 +190,8 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
                       style={{
                         padding: 12,
                         borderRadius: 10,
-                        background: "#eef6f4",
-                        border: "1px solid #b5ddd4",
+                        background: "#eff6ff",
+                        border: "1px solid #bfdbfe",
                       }}
                     >
                       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
@@ -293,7 +236,7 @@ export function AskAiView({ tenders, selectedTenderId, onSelectTenderId }: Props
                     border: "1px solid #e2e8f0",
                   }}
                 >
-                  <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#08695c" }}>
+                  <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#1e40af" }}>
                     Source: Page {cit.page_number}
                     {cit.section_path ? ` · ${cit.section_path}` : ""}
                   </div>

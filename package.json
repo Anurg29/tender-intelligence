@@ -18,9 +18,7 @@
     "vite-plugin-pwa": "latest"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.3.0",
-    "tailwindcss": "^4.3.5"
+    "@types/react-dom": "^19.3.0"
   }
 }

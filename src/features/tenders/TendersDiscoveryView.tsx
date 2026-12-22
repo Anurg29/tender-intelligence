@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { FileUp, Filter, MapPin, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { apiClient, type TenderQueryParams } from "../../lib/api-client";
 import { formatCategoryLabel, formatInrCompact, formatShortDate } from "../../lib/formatters";
@@ -78,7 +78,7 @@ export function TendersDiscoveryView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+          <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
             Live Portal Tender Discovery
           </h1>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -116,7 +116,7 @@ export function TendersDiscoveryView({
               style={{
                 border: 0,
                 background: "none",
-                color: "#08695c",
+                color: "#1e40af",
                 fontSize: 12,
                 fontWeight: 600,
                 display: "flex",
@@ -215,7 +215,7 @@ export function TendersDiscoveryView({
 
         <div style={{ display: "grid", gap: 14 }}>
           {suggestions.length > 0 && (
-            <div className="card" style={{ background: "#eef6f4", borderColor: "#b5ddd4" }}>
+            <div className="card" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
               <div
                 style={{
                   display: "flex",
@@ -223,7 +223,7 @@ export function TendersDiscoveryView({
                   gap: 6,
                   fontWeight: 700,
                   fontSize: 13,
-                  color: "#08695c",
+                  color: "#1e40af",
                   marginBottom: 8,
                 }}
               >
@@ -286,7 +286,7 @@ export function TendersDiscoveryView({
                     }}
                   >
                     <div style={{ minWidth: 240, flex: 1 }}>
-                      <h3 style={{ margin: "0 0 6px", fontSize: 16, color: "#08242b" }}>{t.title}</h3>
+                      <h3 style={{ margin: "0 0 6px", fontSize: 16, color: "#0f1e3e" }}>{t.title}</h3>
                       <div style={{ fontSize: 13, color: "#64748b", marginBottom: 8 }}>
                         {t.issuing_authority || t.portal_slug} ·{" "}
                         <span className="mono">{t.reference_number}</span>

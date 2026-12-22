@@ -1,4 +1,4 @@
-﻿import { BarChart3, BellRing, CalendarClock, IndianRupee } from "lucide-react";
+import { BarChart3, BellRing, CalendarClock, IndianRupee } from "lucide-react";
 import { formatCategoryLabel, formatShortDate } from "../../lib/formatters";
 import type { AlertItem, TenderSummary } from "../../types/api";
 
@@ -20,7 +20,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
           Procurement Sector &amp; Value Intelligence
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -59,7 +59,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
       <div className="detail-grid-2">
         <div className="card">
           <strong style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-            <BarChart3 size={17} color="#08695c" /> Tenders by Category
+            <BarChart3 size={17} color="#1e40af" /> Tenders by Category
           </strong>
           <div style={{ display: "grid", gap: 12 }}>
             {(summary?.by_category ?? []).map((row) => (
@@ -89,7 +89,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
                     style={{
                       width: `${Math.round((row.total / maxCat) * 100)}%`,
                       height: "100%",
-                      background: "linear-gradient(90deg, #08695c, #0a6e62)",
+                      background: "linear-gradient(90deg, #1e40af, #4f46e5)",
                     }}
                   />
                 </div>
@@ -189,7 +189,7 @@ export function AlertsView({ alerts, onOpenTenderId }: AlertsProps) {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
           Deadline &amp; Corrigendum Alerts
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -216,7 +216,7 @@ export function AlertsView({ alerts, onOpenTenderId }: AlertsProps) {
               {al.kind === "deadline" ? (
                 <CalendarClock size={18} color="#d97706" />
               ) : (
-                <BellRing size={18} color="#08695c" />
+                <BellRing size={18} color="#1e40af" />
               )}
               <div>
                 <strong style={{ fontSize: 14 }}>{al.title}</strong>

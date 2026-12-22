@@ -9,12 +9,8 @@ export interface User {
   job_title?: string | null;
   preferred_language: string;
   notification_preferences: Record<string, boolean>;
-  avatar_storage_path?: string | null;
-  email_verified_at?: string | null;
-  mfa_enabled?: boolean;
   role: string;
   is_active: boolean;
-  last_login_at?: string | null;
   created_at: string;
 }
 

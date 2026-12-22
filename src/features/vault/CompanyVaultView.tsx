@@ -1,4 +1,4 @@
-﻿import { FormEvent, useState } from "react";
+import { FormEvent, useState } from "react";
 import { Building2, ChevronDown, Globe, Plus, Trash2, UserCheck } from "lucide-react";
 import { apiClient } from "../../lib/api-client";
 import { WebsitesSyncView } from "../websites/WebsitesSyncView";
@@ -114,7 +114,7 @@ export function CompanyVaultView({
   return (
     <div style={{ display: "grid", gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
           Company Compliance Vault &amp; Account Settings
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -128,7 +128,7 @@ export function CompanyVaultView({
 
       <form className="card form-grid" onSubmit={saveVault}>
         <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 8 }}>
-          <Building2 size={18} color="#08695c" />
+          <Building2 size={18} color="#1e40af" />
           <h2 style={{ margin: 0, fontSize: 18 }}>Company Vault (MSME &amp; Enterprise Ready)</h2>
         </div>
 
@@ -279,7 +279,7 @@ export function CompanyVaultView({
                   type="button"
                   onClick={() => toggleCategory(cat.slug)}
                   className={`pill ${active ? "pill-blue" : "pill-slate"}`}
-                  style={{ border: active ? "1px solid #0a6e62" : "1px solid #e2e8f0" }}
+                  style={{ border: active ? "1px solid #3b82f6" : "1px solid #e2e8f0" }}
                 >
                   {cat.display_name}
                 </button>
@@ -385,7 +385,7 @@ export function CompanyVaultView({
 
       <form className="card form-grid" onSubmit={savePersonal}>
         <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 8 }}>
-          <UserCheck size={18} color="#08695c" />
+          <UserCheck size={18} color="#1e40af" />
           <h2 style={{ margin: 0, fontSize: 18 }}>Personal Account Details</h2>
         </div>
         <label className="field">

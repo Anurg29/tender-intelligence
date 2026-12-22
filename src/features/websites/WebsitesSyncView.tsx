@@ -1,4 +1,4 @@
-﻿import { FormEvent, useState } from "react";
+import { FormEvent, useState } from "react";
 import { Globe, Plus, RefreshCw } from "lucide-react";
 import { apiClient } from "../../lib/api-client";
 import { formatShortDate } from "../../lib/formatters";
@@ -62,7 +62,7 @@ export function WebsitesSyncView({ websites, onRefresh }: Props) {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f1e3e" }}>
           4-Hour Website URL Sync &amp; Atomic Index Swap
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -132,7 +132,7 @@ export function WebsitesSyncView({ websites, onRefresh }: Props) {
             >
               <div>
                 <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <Globe size={15} color="#08695c" /> {w.name}
+                  <Globe size={15} color="#1e40af" /> {w.name}
                 </strong>
                 <div className="mono" style={{ fontSize: 12, color: "#64748b", marginTop: 3 }}>
                   {w.website_url}
