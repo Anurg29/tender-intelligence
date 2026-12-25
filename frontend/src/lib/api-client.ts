@@ -70,6 +70,8 @@ const AUTH_NO_REFRESH_PATHS = new Set([
   "/auth/refresh",
   "/auth/verify-otp",
   "/auth/resend-otp",
+  "/auth/forgot-password",
+  "/auth/reset-password",
 ]);
 
 function notifySessionExpired(): void {
@@ -260,6 +262,21 @@ export const apiClient = {
     request<AuthTokenResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  forgotPassword: (email: string) =>
+    request<{
+      status: string;
+      message: string;
+      reset_token?: string | null;
+      expires_in_minutes: number;
+    }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, new_password: string) =>
+    request<{ status: string; message: string }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password }),
     }),
   me: () => request<User>("/auth/me"),
   updateMe: (body: Partial<User>) =>
