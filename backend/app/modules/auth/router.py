@@ -490,8 +490,9 @@ def forgot_password(
     payload: ForgotPasswordRequest,
     auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
     settings: Settings = Depends(get_app_settings),  # noqa: B008
+    email_service: EmailServiceProtocol = Depends(get_email_service),  # noqa: B008
 ) -> ForgotPasswordResponse:
-    """Issue a single-use 30-minute password reset token without leaking email existence."""
+    """Issue a single-use 30-minute password reset token and email it via Resend."""
     raw_token, token_hash = create_refresh_token()
     expires_in_minutes = 30
     matched_user = auth_repo.create_password_reset_token(
@@ -499,6 +500,19 @@ def forgot_password(
         token_hash=token_hash,
         expires_at=datetime.now(UTC) + timedelta(minutes=expires_in_minutes),
     )
+    if matched_user is not None:
+        try:
+            email_service.send_password_reset(
+                to_email=matched_user.email,
+                full_name=matched_user.full_name,
+                reset_token=raw_token,
+                expires_in_minutes=expires_in_minutes,
+            )
+        except EmailDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to send password reset email: {exc}",
+            ) from exc
     exposed_token = (
         raw_token if matched_user is not None and settings.app_env.lower() != "production" else None
     )

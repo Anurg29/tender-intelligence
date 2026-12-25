@@ -27,11 +27,14 @@ export function AuthPage({
   onSuccess,
   onBack,
 }: Props) {
-  const [mode, setMode] = useState<"login" | "register">(initialMode);
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [orgName, setOrgName] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [otpChallenge, setOtpChallenge] = useState<LoginOtpChallengeResponse | null>(null);
   const [otpCode, setOtpCode] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -133,6 +136,49 @@ export function AuthPage({
       };
       sessionStore.set(sess);
       onSuccess(sess);
+    } catch (err) {
+      handleAuthError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleForgotPassword(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setInfoMessage("");
+    setBusy(true);
+    try {
+      const resp = await apiClient.forgotPassword(email.trim());
+      setInfoMessage(resp.message);
+      if (resp.reset_token) {
+        setResetToken(resp.reset_token);
+      }
+      setMode("reset");
+    } catch (err) {
+      handleAuthError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetPassword(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setInfoMessage("");
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const resp = await apiClient.resetPassword(resetToken.trim(), newPassword);
+      setPassword("");
+      setResetToken("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMode("login");
+      setInfoMessage(resp.message);
     } catch (err) {
       handleAuthError(err);
     } finally {
@@ -242,7 +288,11 @@ export function AuthPage({
               <h2 className="m-0 text-[20px] font-bold tracking-[-0.015em] text-[#08242b]">
                 {mode === "login"
                   ? "Sign in to Workspace"
-                  : "Create Organization Workspace"}
+                  : mode === "register"
+                    ? "Create Organization Workspace"
+                    : mode === "forgot"
+                      ? "Reset Your Password"
+                      : "Set New Password"}
               </h2>
               <p className="m-0 mt-0.5 text-[13px] text-[#586e74]">
                 Multi-tenant procurement &amp; AI bid compliance platform
@@ -266,6 +316,12 @@ export function AuthPage({
           {error && lockoutSeconds === 0 && (
             <div className="mb-4 rounded-lg border border-[#fecaca] bg-[#fee2e2] px-3.5 py-2.5 text-[13.5px] text-[#991b1b]">
               {error}
+            </div>
+          )}
+
+          {infoMessage && !otpChallenge && (
+            <div className="mb-4 rounded-lg border border-[#a7f3d0] bg-[#ecfdf5] px-3.5 py-2.5 text-[13.5px] text-[#065f46]">
+              {infoMessage}
             </div>
           )}
 
@@ -326,6 +382,77 @@ export function AuthPage({
                 </button>
               </div>
             </form>
+          ) : mode === "forgot" ? (
+          <form onSubmit={handleForgotPassword} className="grid gap-3.5">
+            <p className="m-0 text-[13px] text-[#586e74]">
+              Enter your registered work email to generate a single-use password reset token.
+            </p>
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+              Work Email
+              <input
+                required
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="owner@company.in"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+              />
+            </label>
+            <button
+              disabled={busy}
+              type="submit"
+              className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy ? "Requesting..." : "Request Reset Token"}
+            </button>
+          </form>
+          ) : mode === "reset" ? (
+          <form onSubmit={handleResetPassword} className="grid gap-3.5">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+              Reset Token
+              <input
+                required
+                minLength={16}
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder="Paste your password reset token"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[13px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+              />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+              New Password (min 8 chars)
+              <input
+                required
+                minLength={8}
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="••••••••"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+              />
+            </label>
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+              Confirm New Password
+              <input
+                required
+                minLength={8}
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="••••••••"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+              />
+            </label>
+            <button
+              disabled={busy}
+              type="submit"
+              className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy ? "Updating..." : "Update Password"}
+            </button>
+          </form>
           ) : (
           <form onSubmit={handleSubmit} className="grid gap-3.5">
             {mode === "register" && (
@@ -366,7 +493,22 @@ export function AuthPage({
             </label>
 
             <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
-              {mode === "register" ? "Password (min 8 chars)" : "Password"}
+              <span className="flex items-center justify-between">
+                <span>{mode === "register" ? "Password (min 8 chars)" : "Password"}</span>
+                {mode === "login" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError("");
+                      setInfoMessage("");
+                      setMode("forgot");
+                    }}
+                    className="text-[12.5px] font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </span>
               <input
                 required
                 minLength={mode === "register" ? 8 : 1}
@@ -403,6 +545,7 @@ export function AuthPage({
                   type="button"
                   onClick={() => {
                     setError("");
+                    setInfoMessage("");
                     setMode("register");
                   }}
                   className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
@@ -410,13 +553,29 @@ export function AuthPage({
                   Create workspace
                 </button>
               </>
-            ) : (
+            ) : mode === "register" ? (
               <>
                 Already registered?{" "}
                 <button
                   type="button"
                   onClick={() => {
                     setError("");
+                    setInfoMessage("");
+                    setMode("login");
+                  }}
+                  className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                >
+                  Sign in
+                </button>
+              </>
+            ) : (
+              <>
+                Remembered your password?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError("");
+                    setInfoMessage("");
                     setMode("login");
                   }}
                   className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
