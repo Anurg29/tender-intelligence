@@ -1,3 +1,4 @@
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 from uuid import UUID
@@ -46,6 +47,9 @@ from app.modules.tenders.live_portal_feed import sync_live_portal_feed
 from app.modules.tenders.repository import TenderRepositoryProtocol
 from app.modules.tenders.schemas import (
     TenderActivityCreate,
+    TenderBulkCreate,
+    TenderBulkCreateOut,
+    TenderBulkItemError,
     TenderCreate,
     TenderDetailOut,
     TenderListOut,
@@ -90,21 +94,16 @@ def _to_tender_detail_out(record: TenderRecord, portal: PortalRecord | None) -> 
     )
 
 
-@router.post("", response_model=TenderOut, status_code=status.HTTP_200_OK)
-def create_or_import_tender(
+def _upsert_single_tender(
     payload: TenderCreate,
-    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
-    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
-    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
-    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
-        get_optional_category_repo
-    ),
-) -> TenderOut:
-    """Create or idempotently update a tender record for the authenticated organization."""
+    auth: AuthContext,
+    tender_repo: TenderRepositoryProtocol,
+    ingestion_repo: IngestionRepositoryProtocol,
+    keyword_map: Mapping[str, Sequence[str]] | None,
+) -> tuple[TenderRecord, bool]:
     canonical_url = canonicalize_url(str(payload.tender_url))
     cleaned_title = collapse_whitespace(payload.title)
     ref_number = normalize_tender_reference(payload.reference_number, canonical_url, cleaned_title)
-    keyword_map = category_repo.get_keyword_map() if category_repo else None
     resolved_category = (
         payload.category.strip().lower()
         if payload.category
@@ -151,7 +150,69 @@ def create_or_import_tender(
             "reference_number": record.reference_number,
         },
     )
+    return record, created
+
+
+@router.post("", response_model=TenderOut, status_code=status.HTTP_200_OK)
+def create_or_import_tender(
+    payload: TenderCreate,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
+) -> TenderOut:
+    """Create or idempotently update a tender record for the authenticated organization."""
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
+    record, _ = _upsert_single_tender(payload, auth, tender_repo, ingestion_repo, keyword_map)
     return _to_tender_out(record)
+
+
+@router.post("/bulk", response_model=TenderBulkCreateOut, status_code=status.HTTP_200_OK)
+def bulk_create_or_import_tenders(
+    payload: TenderBulkCreate,
+    auth: AuthContext = Depends(get_auth_context),  # noqa: B008
+    tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
+    ingestion_repo: IngestionRepositoryProtocol = Depends(get_ingestion_repo),  # noqa: B008
+    category_repo: CategoryRepositoryProtocol | None = Depends(  # noqa: B008
+        get_optional_category_repo
+    ),
+) -> TenderBulkCreateOut:
+    """Create or idempotently update up to 500 tenders in a single request."""
+    keyword_map = category_repo.get_keyword_map() if category_repo else None
+    results: list[TenderOut] = []
+    errors: list[TenderBulkItemError] = []
+    created_count = 0
+    updated_count = 0
+
+    for idx, item in enumerate(payload.items):
+        try:
+            record, created = _upsert_single_tender(
+                item, auth, tender_repo, ingestion_repo, keyword_map
+            )
+            results.append(_to_tender_out(record))
+            if created:
+                created_count += 1
+            else:
+                updated_count += 1
+        except Exception as exc:
+            errors.append(
+                TenderBulkItemError(
+                    index=idx,
+                    reference_number=item.reference_number,
+                    error=str(exc),
+                )
+            )
+
+    return TenderBulkCreateOut(
+        total=len(payload.items),
+        created=created_count,
+        updated=updated_count,
+        failed=len(errors),
+        items=results,
+        errors=errors,
+    )
 
 
 @router.post("/sync-live-portals", status_code=status.HTTP_200_OK)
@@ -488,7 +549,7 @@ def check_tender_eligibility(
         org=org,
         certificates=certs,
         extracted_min_turnover_inr=min_turnover,
-        recheck_required=bool(decision.recheck_required) if decision else False,
+        recheck_required=decision.recheck_required if decision else False,
         based_on_documents=[d.filename for d in docs],
     )
 
