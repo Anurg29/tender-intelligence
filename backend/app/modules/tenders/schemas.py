@@ -58,6 +58,31 @@ class TenderCreate(BaseModel):
     extra_data: dict[str, Any] = Field(default_factory=dict)
 
 
+class TenderBulkCreate(BaseModel):
+    """API request body to create or idempotently update multiple tenders."""
+
+    items: list[TenderCreate] = Field(min_length=1, max_length=500)
+
+
+class TenderBulkItemError(BaseModel):
+    """Per-item error details when a bulk import item fails."""
+
+    index: int
+    reference_number: str | None = None
+    error: str
+
+
+class TenderBulkCreateOut(BaseModel):
+    """Summary and results returned by bulk tender import."""
+
+    total: int
+    created: int
+    updated: int
+    failed: int
+    items: list["TenderOut"]
+    errors: list[TenderBulkItemError] = Field(default_factory=list)
+
+
 class TenderOut(BaseModel):
     """API response model for a tender."""
 
