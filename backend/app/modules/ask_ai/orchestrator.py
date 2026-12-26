@@ -91,6 +91,7 @@ def run_rag_agent(
     min_cosine_similarity: float = 0.0,
     max_citations: int | None = None,
     max_handoffs: int = 3,
+    retrieval_mode: str = "hybrid",
 ) -> RagQueryResponse:
     """Execute 4-stage guarded handoff (Input Router -> Reranker -> Specialist LLM -> Verifier)."""
     # Stage 1: Guardrail & Intent Router Agent
@@ -217,5 +218,6 @@ def run_rag_agent(
         ],
         warnings=verified.warnings,
         provider_used=used_provider.provider_name,
+        retrieval_mode=retrieval_mode,  # type: ignore[arg-type]
         guardrail_flags=verified.guardrail_flags,
     )

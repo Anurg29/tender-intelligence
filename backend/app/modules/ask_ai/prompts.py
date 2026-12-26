@@ -5,12 +5,19 @@ from app.modules.ask_ai.vector_repository import VectorChunkMatch
 _INTENT_INSTRUCTIONS: dict[RagIntent, str] = {
     "qa": (
         "Focus on answering the exact procurement clause clearly in 1-3 sentences, highlighting "
-        "INR amounts (Lakhs/Crores), deadlines, turnover, EMD, and MSME exemptions if present."
+        "INR amounts (Lakhs/Crores), deadlines, turnover, EMD, and MSME exemptions if present. "
+        "When evidence comes from a Tender Record (without PDF), note that PDF upload is needed "
+        "for full clause-level verification."
+    ),
+    "catalog_qa": (
+        "List, compare, or summarize the matching tenders strictly from the Tender Record items "
+        "in <evidence>, citing each reference_number, status, INR value, EMD, and deadline. "
+        "Compare against Your Company Vault only if present in <evidence>."
     ),
     "eligibility_gap": (
         "Extract every eligibility threshold (annual turnover, years of experience, contractor "
-        "registration, certificates, EMD/MSME waiver) explicitly stated in <evidence> and flag "
-        "any missing or conditional proof in warnings."
+        "registration, certificates, EMD/MSME waiver) explicitly stated in <evidence>, compare "
+        "against Your Company Vault if included, and flag any missing or conditional proof in warnings."
     ),
     "checklist": (
         "List every mandatory submission document/certificate mentioned in <evidence> as clear "

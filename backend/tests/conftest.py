@@ -483,6 +483,8 @@ class InMemoryTenderRepository:
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
+        deadline_from: datetime | None = None,
+        deadline_to: datetime | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
@@ -529,6 +531,14 @@ class InMemoryTenderRepository:
                 max_value_inr is None
                 or t.estimated_value_inr is None
                 or t.estimated_value_inr <= max_value_inr
+            )
+            and (
+                deadline_from is None
+                or (t.deadline_at is not None and t.deadline_at >= deadline_from)
+            )
+            and (
+                deadline_to is None
+                or (t.deadline_at is not None and t.deadline_at <= deadline_to)
             )
         ]
         if sort == "closing_soon":
