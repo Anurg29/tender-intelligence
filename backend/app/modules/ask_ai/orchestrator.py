@@ -60,7 +60,7 @@ def filter_and_rerank_hits(
         for tok in re.findall(r"[a-z0-9]+", question.lower())
         if len(tok) > 2 and tok not in _QUERY_STOPWORDS
     }
-    scored: list[tuple[float, VectorChunkMatch]] = []
+    scored: list[tuple[int, float, VectorChunkMatch]] = []
     for hit in hits:
         body_l = f"{hit.section_path or ''} {hit.content}".lower()
         overlap = sum(1 for tok in q_terms if tok in body_l)
@@ -71,11 +71,12 @@ def filter_and_rerank_hits(
             and overlap == 0
         ):
             continue
+        is_doc = 1 if hit.document_version_id is not None else 0
         boost = hit.score + (0.015 * overlap) + (0.01 * (hit.cosine_similarity or 0.0))
-        scored.append((boost, hit))
+        scored.append((is_doc, boost, hit))
 
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [hit for _, hit in scored]
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [hit for _, _, hit in scored]
 
 
 def run_rag_agent(

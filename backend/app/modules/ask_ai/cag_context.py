@@ -140,8 +140,8 @@ def build_org_profile_hit(org: OrganizationRecord) -> VectorChunkMatch:
         section_path="Your Company Vault",
         content=content,
         metadata={"source_type": "org_profile", "title": org.name},
-        score=0.95,
-        cosine_similarity=0.95,
+        score=0.55,
+        cosine_similarity=0.55,
     )
 
 
