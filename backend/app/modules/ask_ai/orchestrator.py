@@ -218,6 +218,6 @@ def run_rag_agent(
         ],
         warnings=verified.warnings,
         provider_used=used_provider.provider_name,
-        retrieval_mode=retrieval_mode,  # type: ignore[arg-type]
+        retrieval_mode=retrieval_mode,
         guardrail_flags=verified.guardrail_flags,
     )

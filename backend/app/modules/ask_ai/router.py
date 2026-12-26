@@ -1,6 +1,7 @@
 """Evidence-backed Hybrid CAG + RAG endpoint (Groq / Gemini / Extractive)."""
 
 import time
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/rag", tags=["rag"])
 
 def _load_org_cag_snapshot(
     *,
-    organization_id,
+    organization_id: UUID,
     org_repo: OrganizationRepositoryProtocol,
     tender_repo: TenderRepositoryProtocol,
 ) -> OrgCagSnapshot:

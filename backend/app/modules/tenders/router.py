@@ -434,22 +434,6 @@ def list_tenders(
         if params.deadline_to
         else None
     )
-    common_filters = {
-        "status": params.status,
-        "portal_slug": params.portal_slug,
-        "category": params.category,
-        "location_state": params.location_state,
-        "location_city": params.location_city,
-        "q": effective_q,
-        "saved_only": params.saved_only,
-        "user_id": auth.user_id,
-        "sort": effective_sort,
-        "msme_exempt": params.msme_exempt,
-        "max_emd_inr": effective_max_emd,
-        "max_value_inr": effective_max_value,
-        "deadline_from": deadline_from_dt,
-        "deadline_to": deadline_to_dt,
-    }
     try:
         use_cursor_mode = params.cursor is not None or (
             params.limit is not None and params.page is None
@@ -459,9 +443,22 @@ def list_tenders(
             effective_size = params.page_size or params.limit or 10
             all_records, _, _ = tender_repo.list_tenders_paginated(
                 auth.organization_id,
+                status=params.status,
+                portal_slug=params.portal_slug,
+                category=params.category,
+                location_state=params.location_state,
+                location_city=params.location_city,
+                q=effective_q,
+                saved_only=params.saved_only,
+                user_id=auth.user_id,
+                sort=effective_sort,
+                msme_exempt=params.msme_exempt,
+                max_emd_inr=effective_max_emd,
+                max_value_inr=effective_max_value,
+                deadline_from=deadline_from_dt,
+                deadline_to=deadline_to_dt,
                 cursor=None,
                 limit=1000,
-                **common_filters,
             )
             total = len(all_records)
             total_pages = max(1, (total + effective_size - 1) // effective_size)
@@ -484,9 +481,22 @@ def list_tenders(
         effective_limit = params.limit or params.page_size or 50
         records, next_cursor, has_more = tender_repo.list_tenders_paginated(
             auth.organization_id,
+            status=params.status,
+            portal_slug=params.portal_slug,
+            category=params.category,
+            location_state=params.location_state,
+            location_city=params.location_city,
+            q=effective_q,
+            saved_only=params.saved_only,
+            user_id=auth.user_id,
+            sort=effective_sort,
+            msme_exempt=params.msme_exempt,
+            max_emd_inr=effective_max_emd,
+            max_value_inr=effective_max_value,
+            deadline_from=deadline_from_dt,
+            deadline_to=deadline_to_dt,
             cursor=params.cursor,
             limit=effective_limit,
-            **common_filters,
         )
     except ValueError as exc:
         raise HTTPException(

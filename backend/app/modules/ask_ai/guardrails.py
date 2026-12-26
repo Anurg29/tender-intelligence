@@ -330,7 +330,7 @@ def verify_grounded_output(
                     section_path=cit.section_path or src.section_path,
                     quote=q_txt,
                     score=src.score,
-                    source_type=src_type,  # type: ignore[arg-type]
+                    source_type=src_type,
                     reference_number=(
                         str(src_meta["reference_number"])
                         if src_meta.get("reference_number")
