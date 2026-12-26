@@ -183,7 +183,7 @@ def bulk_create_or_import_tenders(
     ),
 ) -> TenderBulkCreateOut:
     """Create or idempotently update up to 500 tenders in a single request (admin only)."""
-    if auth.role.lower() != "admin":
+    if auth.role.lower() not in {"admin", "dev_operator"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin role is required for bulk tender imports.",
