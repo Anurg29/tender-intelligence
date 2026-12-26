@@ -1,10 +1,9 @@
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
 from app.modules.categories.repository import CategoryRepositoryProtocol
-from app.modules.eligibility.rules import canonicalize_url, normalize_tender_reference
 from app.modules.tenders.repository import TenderRepositoryProtocol
 from app.modules.websites.connectors.base import SafeHttpClient
 from app.modules.websites.ingestion_repository import IngestionRepositoryProtocol

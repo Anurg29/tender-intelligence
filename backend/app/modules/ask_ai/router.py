@@ -149,7 +149,11 @@ def query_tender_evidence(
         provider=provider,
         fallback_providers=fallbacks,
         min_cosine_similarity=settings.rag_min_cosine_similarity,
-        max_citations=max(payload.max_citations, len(combined_hits)) if retrieval_mode == "cag" else payload.max_citations,
+        max_citations=(
+            max(payload.max_citations, len(combined_hits))
+            if retrieval_mode == "cag"
+            else payload.max_citations
+        ),
         ingestion_repo=ingestion_repo,
         retrieval_mode=retrieval_mode,
     )

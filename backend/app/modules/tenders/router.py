@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Literal, cast
 from uuid import UUID
 
@@ -33,6 +33,7 @@ from app.modules.alerts.workflow_schemas import (
     TenderVersionSummaryOut,
 )
 from app.modules.analytics.repository import ReportingRepositoryProtocol
+from app.modules.ask_ai.cag_context import invalidate_org_cag_cache
 from app.modules.categories.repository import CategoryRepositoryProtocol
 from app.modules.documents.parser import extract_requirements_from_chunks
 from app.modules.documents.repository import DocumentRepositoryProtocol
@@ -43,7 +44,6 @@ from app.modules.eligibility.rules import (
     normalize_tender_reference,
 )
 from app.modules.organizations.repository import OrganizationRepositoryProtocol
-from app.modules.ask_ai.cag_context import invalidate_org_cag_cache
 from app.modules.tenders.live_portal_feed import sync_live_portal_feed
 from app.modules.tenders.repository import TenderRepositoryProtocol
 from app.modules.tenders.schemas import (
@@ -413,7 +413,7 @@ def list_tenders(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
 ) -> TenderListOut:
-    """List tenders using ntis-platform style TenderQueryParameters (page_number/page_size) or legacy cursor/limit."""
+    """List tenders using TenderQueryParameters (page_number/page_size) or cursor/limit."""
     effective_q = params.search_term or params.q
     effective_max_emd = params.max_emd_inr if params.max_emd_inr is not None else params.max_emd
     effective_max_value = (

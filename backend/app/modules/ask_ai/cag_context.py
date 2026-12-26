@@ -198,7 +198,9 @@ def build_tender_catalog_hits(
     hits: list[VectorChunkMatch] = []
     for score, t in selected:
         deadline_str = t.deadline_at.isoformat() if t.deadline_at else "Not specified / pending OCR"
-        location = ", ".join(part for part in (t.location_city, t.location_state) if part) or "India"
+        location = (
+            ", ".join(part for part in (t.location_city, t.location_state) if part) or "India"
+        )
         extra: dict[str, Any] = dict(t.extra_data or {})
         notes = str(extra.get("notes") or "").strip()
         extra_note = f" Notes: {notes}" if notes else ""

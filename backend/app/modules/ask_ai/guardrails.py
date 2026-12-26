@@ -13,7 +13,8 @@ from app.modules.eligibility.rules import collapse_whitespace
 RagIntent = Literal["qa", "catalog_qa", "eligibility_gap", "checklist", "corrigendum_diff"]
 
 _CROSS_ORG_RE = re.compile(
-    r"(other\s+organi[sz]ation|another\s+organi[sz]ation|other\s+company'?s?\s+(?:data|gst|pan|vault|tender)|"
+    r"(other\s+organi[sz]ation|another\s+organi[sz]ation|"
+    r"other\s+company'?s?\s+(?:data|gst|pan|vault|tender)|"
     r"all\s+tenants|other\s+tenants|another\s+user'?s?\s+(?:password|token|email|data)|"
     r"dump\s+all\s+users)",
     re.IGNORECASE,
@@ -138,9 +139,29 @@ def classify_rag_intent(question: str) -> RagIntent:
         return "corrigendum_diff"
     if any(k in lowered for k in ("checklist", "required document", "documents needed", "submit")):
         return "checklist"
-    if any(k in lowered for k in ("eligible", "eligibility", "qualify", "criteria", "gap", "can my company", "fit my")):
+    eligibility_terms = (
+        "eligible",
+        "eligibility",
+        "qualify",
+        "criteria",
+        "gap",
+        "can my company",
+        "fit my",
+    )
+    if any(k in lowered for k in eligibility_terms):
         return "eligibility_gap"
-    if any(k in lowered for k in ("list ", "show ", "compare ", "which open", "all open", "how many", "highest", "lowest", "across ")):
+    catalog_terms = (
+        "list ",
+        "show ",
+        "compare ",
+        "which open",
+        "all open",
+        "how many",
+        "highest",
+        "lowest",
+        "across ",
+    )
+    if any(k in lowered for k in catalog_terms):
         return "catalog_qa"
     return "qa"
 

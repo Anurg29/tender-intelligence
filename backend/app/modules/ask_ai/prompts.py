@@ -17,7 +17,8 @@ _INTENT_INSTRUCTIONS: dict[RagIntent, str] = {
     "eligibility_gap": (
         "Extract every eligibility threshold (annual turnover, years of experience, contractor "
         "registration, certificates, EMD/MSME waiver) explicitly stated in <evidence>, compare "
-        "against Your Company Vault if included, and flag any missing or conditional proof in warnings."
+        "against Your Company Vault if included, and flag any missing or conditional proof "
+        "in warnings."
     ),
     "checklist": (
         "List every mandatory submission document/certificate mentioned in <evidence> as clear "
