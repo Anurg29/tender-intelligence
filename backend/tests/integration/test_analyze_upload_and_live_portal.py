@@ -117,21 +117,22 @@ def test_analyze_upload_live_portal_feed_and_budget_brackets(tmp_path: Path) -> 
         assert reqs_res.status_code == 200
         assert len(reqs_res.json()["items"]) >= 3
 
-        # Sync live Indian portal feed without specifying URLs
+        # Sync live portals without configured URLs returns 0 (no fake seed data)
         sync_res = client.post("/api/v1/tenders/sync-live-portals", headers=headers)
         assert sync_res.status_code == 200
         sync_body = sync_res.json()
-        assert sync_body["feed_count"] >= 8
-        assert sync_body["created"] >= 8
+        assert sync_body["feed_count"] == 0
+        assert sync_body["created"] == 0
+        assert sync_body["updated"] == 0
 
-        # Idempotent second sync updates instead of duplicating
+        # Idempotent second sync stays at 0
         sync_res2 = client.post("/api/v1/tenders/sync-live-portals", headers=headers)
         assert sync_res2.status_code == 200
         assert sync_res2.json()["created"] == 0
 
-        # Summary includes budget brackets for Analytics view
+        # Summary includes budget brackets for Analytics view (real uploaded tender only)
         sum_res = client.get("/api/v1/tenders/summary", headers=headers)
         assert sum_res.status_code == 200
         summary = sum_res.json()
-        assert summary["total_tenders"] >= 9
-        assert len(summary["by_budget_bracket"]) >= 3
+        assert summary["total_tenders"] == 1
+        assert len(summary["by_budget_bracket"]) >= 1

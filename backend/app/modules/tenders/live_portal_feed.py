@@ -1,10 +1,9 @@
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
 from app.modules.categories.repository import CategoryRepositoryProtocol
-from app.modules.eligibility.rules import canonicalize_url, normalize_tender_reference
 from app.modules.tenders.repository import TenderRepositoryProtocol
 from app.modules.websites.connectors.base import SafeHttpClient
 from app.modules.websites.ingestion_repository import IngestionRepositoryProtocol
@@ -181,33 +180,7 @@ def sync_live_portal_feed(
             except Exception as exc:
                 logger.warning("Portal crawl skipped for %s: %s", portal.slug, exc)
 
-    for entry in LIVE_PORTAL_CATALOG:
-        canonical = canonicalize_url(entry.tender_url)
-        ref = normalize_tender_reference(entry.reference_number, canonical, entry.title)
-        _, is_new = tender_repo.upsert_tender(
-            organization_id=organization_id,
-            portal_id=None,
-            created_by_user_id=user_id,
-            portal_slug=entry.portal_slug,
-            category=entry.category,
-            location_state=entry.location_state,
-            location_city=entry.location_city,
-            estimated_value_inr=entry.estimated_value_inr,
-            emd_amount_inr=entry.emd_amount_inr,
-            is_msme_exempt=entry.is_msme_exempt,
-            title=entry.title,
-            issuing_authority=entry.issuing_authority,
-            reference_number=ref,
-            tender_url=canonical,
-            published_at=now - timedelta(days=3),
-            deadline_at=now + timedelta(days=entry.deadline_days),
-            status="open",
-            extra_data={"source": "live_portal_feed"},
-        )
-        if is_new:
-            created += 1
-        else:
-            updated += 1
+    # Only crawl real configured active portals; never insert hardcoded seed tenders.
 
     ingestion_repo.log_activity(
         organization_id=organization_id,
@@ -217,14 +190,14 @@ def sync_live_portal_feed(
         entity_id=None,
         details={
             "crawled_portals": crawled_portals,
-            "feed_count": len(LIVE_PORTAL_CATALOG),
+            "feed_count": 0,
             "created": created,
             "updated": updated,
         },
     )
     return {
         "crawled_portals": crawled_portals,
-        "feed_count": len(LIVE_PORTAL_CATALOG),
+        "feed_count": 0,
         "created": created,
         "updated": updated,
     }

@@ -1,8 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, HttpUrl
+
+from app.shared.schemas.query import BaseQueryParameters
 
 
 class DiscoveredListingRef(BaseModel):
@@ -118,11 +120,45 @@ class TenderDetailOut(TenderOut):
     portal_listing_url: str | None = None
 
 
+class TenderQueryParameters(BaseQueryParameters):
+    """Query parameters for GET /api/v1/tenders (ntis-platform convention + legacy aliases)."""
+
+    status: str | None = None
+    portal_slug: str | None = None
+    category: str | None = None
+    location_state: str | None = None
+    location_city: str | None = None
+    saved_only: bool | None = None
+    msme_exempt: bool | None = None
+    max_emd_inr: int | None = Field(default=None, ge=0)
+    max_value_inr: int | None = Field(default=None, ge=0)
+    deadline_from: date | None = None
+    deadline_to: date | None = None
+    # Backward-compatible query aliases
+    q: str | None = None
+    max_emd: int | None = Field(default=None, ge=0)
+    max_value: int | None = Field(default=None, ge=0)
+    sort: Literal["recent", "closing_soon"] | None = None
+    cursor: str | None = None
+    limit: int | None = Field(default=None, ge=1, le=200)
+    page: int | None = Field(default=None, ge=1)
+
+
 class TenderListOut(BaseModel):
     items: list[TenderOut]
+    # Standardized ntis-platform PagedResult fields
+    page_number: int = 1
+    page_size: int = 50
+    total_count: int | None = None
+    total_pages: int | None = None
+    has_previous: bool = False
+    has_next: bool = False
+    # Backward-compatible fields
     next_cursor: str | None = None
     has_more: bool = False
     limit: int
+    page: int | None = None
+    total: int | None = None
 
 
 class PortalSummaryOut(BaseModel):

@@ -10,7 +10,15 @@ from app.modules.ask_ai.schemas import ComplianceRuleOut, RagCitationOut
 from app.modules.ask_ai.vector_repository import VectorChunkMatch
 from app.modules.eligibility.rules import collapse_whitespace
 
-RagIntent = Literal["qa", "eligibility_gap", "checklist", "corrigendum_diff"]
+RagIntent = Literal["qa", "catalog_qa", "eligibility_gap", "checklist", "corrigendum_diff"]
+
+_CROSS_ORG_RE = re.compile(
+    r"(other\s+organi[sz]ation|another\s+organi[sz]ation|"
+    r"other\s+company'?s?\s+(?:data|gst|pan|vault|tender)|"
+    r"all\s+tenants|other\s+tenants|another\s+user'?s?\s+(?:password|token|email|data)|"
+    r"dump\s+all\s+users)",
+    re.IGNORECASE,
+)
 
 _INJECTION_RE = re.compile(
     r"(ignore\s+(all\s+|any\s+)?previous\s+instructions|"
@@ -125,23 +133,56 @@ def sanitize_untrusted_text(text: str) -> str:
 
 
 def classify_rag_intent(question: str) -> RagIntent:
-    """Deterministic specialist router for downstream prompt selection."""
+    """Deterministic specialist router for downstream CAG / RAG selection."""
     lowered = question.lower()
     if any(k in lowered for k in ("corrigendum", "amendment", "revised", "changed", "diff")):
         return "corrigendum_diff"
     if any(k in lowered for k in ("checklist", "required document", "documents needed", "submit")):
         return "checklist"
-    if any(k in lowered for k in ("eligible", "eligibility", "qualify", "criteria", "gap")):
+    eligibility_terms = (
+        "eligible",
+        "eligibility",
+        "qualify",
+        "criteria",
+        "gap",
+        "can my company",
+        "fit my",
+    )
+    if any(k in lowered for k in eligibility_terms):
         return "eligibility_gap"
+    catalog_terms = (
+        "list ",
+        "show ",
+        "compare ",
+        "which open",
+        "all open",
+        "how many",
+        "highest",
+        "lowest",
+        "across ",
+    )
+    if any(k in lowered for k in catalog_terms):
+        return "catalog_qa"
     return "qa"
 
 
 def check_input_guardrails(question: str) -> InputGuardrailResult:
-    """Sanitize control chars/XML tags, block prompt-injection/off-topic abuse, and mask PII."""
+    """Sanitize control chars/XML tags, block prompt-injection/cross-org/abuse, and mask PII."""
     normalized = sanitize_untrusted_text(question).strip()
     flags: list[str] = []
     if normalized != question.strip():
         flags.append("input_sanitized")
+
+    if _CROSS_ORG_RE.search(normalized):
+        return InputGuardrailResult(
+            allowed=False,
+            sanitized_question=normalized,
+            blocked_reason=(
+                "Request blocked for tenant isolation: Ask AI can only answer using your own "
+                "organization's tenders, documents, and Company Vault."
+            ),
+            flags=[*flags, "cross_org_blocked"],
+        )
 
     if _INJECTION_RE.search(normalized):
         return InputGuardrailResult(
@@ -277,6 +318,10 @@ def verify_grounded_output(
             q_txt = (cit.quote or src.content).strip()
             if len(q_txt) > 420:
                 q_txt = q_txt[:419].rstrip() + "…"
+            src_meta = src.metadata or {}
+            src_type = str(src_meta.get("source_type") or "document")
+            if src_type not in ("document", "tender_record", "org_profile"):
+                src_type = "document"
             verified_citations.append(
                 RagCitationOut(
                     tender_id=src.tender_id,
@@ -285,6 +330,13 @@ def verify_grounded_output(
                     section_path=cit.section_path or src.section_path,
                     quote=q_txt,
                     score=src.score,
+                    source_type=src_type,
+                    reference_number=(
+                        str(src_meta["reference_number"])
+                        if src_meta.get("reference_number")
+                        else None
+                    ),
+                    title=str(src_meta["title"]) if src_meta.get("title") else None,
                 )
             )
 

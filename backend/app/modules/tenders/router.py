@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Literal, cast
 from uuid import UUID
 
@@ -33,6 +33,7 @@ from app.modules.alerts.workflow_schemas import (
     TenderVersionSummaryOut,
 )
 from app.modules.analytics.repository import ReportingRepositoryProtocol
+from app.modules.ask_ai.cag_context import invalidate_org_cag_cache
 from app.modules.categories.repository import CategoryRepositoryProtocol
 from app.modules.documents.parser import extract_requirements_from_chunks
 from app.modules.documents.repository import DocumentRepositoryProtocol
@@ -54,6 +55,7 @@ from app.modules.tenders.schemas import (
     TenderDetailOut,
     TenderListOut,
     TenderOut,
+    TenderQueryParameters,
     TenderRequirementItemOut,
     TenderRequirementsListOut,
     TenderSuggestionOut,
@@ -166,6 +168,7 @@ def create_or_import_tender(
     """Create or idempotently update a tender record for the authenticated organization."""
     keyword_map = category_repo.get_keyword_map() if category_repo else None
     record, _ = _upsert_single_tender(payload, auth, tender_repo, ingestion_repo, keyword_map)
+    invalidate_org_cag_cache(auth.organization_id)
     return _to_tender_out(record)
 
 
@@ -179,7 +182,12 @@ def bulk_create_or_import_tenders(
         get_optional_category_repo
     ),
 ) -> TenderBulkCreateOut:
-    """Create or idempotently update up to 500 tenders in a single request."""
+    """Create or idempotently update up to 500 tenders in a single request (admin only)."""
+    if auth.role.lower() not in {"admin", "dev_operator"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role is required for bulk tender imports.",
+        )
     keyword_map = category_repo.get_keyword_map() if category_repo else None
     results: list[TenderOut] = []
     errors: list[TenderBulkItemError] = []
@@ -205,6 +213,7 @@ def bulk_create_or_import_tenders(
                 )
             )
 
+    invalidate_org_cag_cache(auth.organization_id)
     return TenderBulkCreateOut(
         total=len(payload.items),
         created=created_count,
@@ -400,40 +409,94 @@ def get_dashboard_action_queue(
 
 @router.get("", response_model=TenderListOut)
 def list_tenders(
-    status_filter: str | None = Query(default=None, alias="status"),
-    portal_slug: str | None = Query(default=None),
-    category: str | None = Query(default=None),
-    location_state: str | None = Query(default=None),
-    location_city: str | None = Query(default=None),
-    q: str | None = Query(default=None),
-    saved_only: bool | None = Query(default=None),
-    sort: Literal["recent", "closing_soon"] = Query(default="recent"),
-    msme_exempt: bool | None = Query(default=None),
-    max_emd: int | None = Query(default=None, ge=0),
-    max_value: int | None = Query(default=None, ge=0),
-    cursor: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
+    params: TenderQueryParameters = Depends(),  # noqa: B008
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
 ) -> TenderListOut:
-    """List tenders scoped to org with search, shortlist, sort, category and MSME filters."""
+    """List tenders using TenderQueryParameters (page_number/page_size) or cursor/limit."""
+    effective_q = params.search_term or params.q
+    effective_max_emd = params.max_emd_inr if params.max_emd_inr is not None else params.max_emd
+    effective_max_value = (
+        params.max_value_inr if params.max_value_inr is not None else params.max_value
+    )
+    effective_sort: Literal["recent", "closing_soon"] = (
+        "closing_soon"
+        if (params.sort == "closing_soon" or params.sort_by == "deadline_at")
+        else "recent"
+    )
+    deadline_from_dt = (
+        datetime.combine(params.deadline_from, time.min, tzinfo=UTC)
+        if params.deadline_from
+        else None
+    )
+    deadline_to_dt = (
+        datetime.combine(params.deadline_to, time.max, tzinfo=UTC)
+        if params.deadline_to
+        else None
+    )
     try:
+        use_cursor_mode = params.cursor is not None or (
+            params.limit is not None and params.page is None
+        )
+        if not use_cursor_mode:
+            effective_page = params.page or params.page_number
+            effective_size = params.page_size or params.limit or 10
+            all_records, _, _ = tender_repo.list_tenders_paginated(
+                auth.organization_id,
+                status=params.status,
+                portal_slug=params.portal_slug,
+                category=params.category,
+                location_state=params.location_state,
+                location_city=params.location_city,
+                q=effective_q,
+                saved_only=params.saved_only,
+                user_id=auth.user_id,
+                sort=effective_sort,
+                msme_exempt=params.msme_exempt,
+                max_emd_inr=effective_max_emd,
+                max_value_inr=effective_max_value,
+                deadline_from=deadline_from_dt,
+                deadline_to=deadline_to_dt,
+                cursor=None,
+                limit=1000,
+            )
+            total = len(all_records)
+            total_pages = max(1, (total + effective_size - 1) // effective_size)
+            start = (effective_page - 1) * effective_size
+            return TenderListOut(
+                items=[_to_tender_out(r) for r in all_records[start : start + effective_size]],
+                page_number=effective_page,
+                page_size=effective_size,
+                total_count=total,
+                total_pages=total_pages,
+                has_previous=effective_page > 1,
+                has_next=effective_page < total_pages,
+                next_cursor=None,
+                has_more=effective_page < total_pages,
+                limit=effective_size,
+                page=effective_page,
+                total=total,
+            )
+
+        effective_limit = params.limit or params.page_size or 50
         records, next_cursor, has_more = tender_repo.list_tenders_paginated(
             auth.organization_id,
-            status=status_filter,
-            portal_slug=portal_slug,
-            category=category,
-            location_state=location_state,
-            location_city=location_city,
-            q=q,
-            saved_only=saved_only,
+            status=params.status,
+            portal_slug=params.portal_slug,
+            category=params.category,
+            location_state=params.location_state,
+            location_city=params.location_city,
+            q=effective_q,
+            saved_only=params.saved_only,
             user_id=auth.user_id,
-            sort=sort,
-            msme_exempt=msme_exempt,
-            max_emd_inr=max_emd,
-            max_value_inr=max_value,
-            cursor=cursor,
-            limit=limit,
+            sort=effective_sort,
+            msme_exempt=params.msme_exempt,
+            max_emd_inr=effective_max_emd,
+            max_value_inr=effective_max_value,
+            deadline_from=deadline_from_dt,
+            deadline_to=deadline_to_dt,
+            cursor=params.cursor,
+            limit=effective_limit,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -443,9 +506,13 @@ def list_tenders(
 
     return TenderListOut(
         items=[_to_tender_out(r) for r in records],
+        page_number=1,
+        page_size=effective_limit,
+        has_previous=False,
+        has_next=has_more,
         next_cursor=next_cursor,
         has_more=has_more,
-        limit=limit,
+        limit=effective_limit,
     )
 
 

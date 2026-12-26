@@ -71,6 +71,8 @@ class TenderRepositoryProtocol(Protocol):
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
+        deadline_from: datetime | None = None,
+        deadline_to: datetime | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]: ...
@@ -308,6 +310,8 @@ class SqlAlchemyTenderRepository:
         msme_exempt: bool | None = None,
         max_emd_inr: int | None = None,
         max_value_inr: int | None = None,
+        deadline_from: datetime | None = None,
+        deadline_to: datetime | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> tuple[list[TenderRecord], str | None, bool]:
@@ -371,6 +375,10 @@ class SqlAlchemyTenderRepository:
                     Tender.estimated_value_inr <= max_value_inr,
                 )
             )
+        if deadline_from is not None:
+            stmt = stmt.where(Tender.deadline_at >= deadline_from)
+        if deadline_to is not None:
+            stmt = stmt.where(Tender.deadline_at <= deadline_to)
         if sort == "closing_soon":
             stmt = stmt.order_by(
                 Tender.deadline_at.asc().nullslast(),

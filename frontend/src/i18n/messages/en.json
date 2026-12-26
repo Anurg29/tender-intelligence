@@ -1,0 +1,20 @@
+{
+  "brandTitle": "Tender Intelligence",
+  "brandSub": "Find · Analyze · Bid & Win",
+  "nav": {
+    "dashboard": "Dashboard",
+    "browse": "Browse Tenders",
+    "upload": "Upload PDF",
+    "askAi": "Ask AI",
+    "bidBuilder": "Bid Builder",
+    "alerts": "Alerts",
+    "analytics": "Analytics",
+    "vault": "Company Vault",
+    "signOut": "Sign Out"
+  },
+  "searchPlaceholder": "Search tenders by title, ref no, or category...",
+  "welcome": "Welcome",
+  "welcomeSub": "Track live tenders, check eligibility, and ask AI across every department.",
+  "vaultReady": "Vault Ready",
+  "finishVault": "Finish Vault Setup"
+}
