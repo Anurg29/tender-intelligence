@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
@@ -251,6 +253,7 @@ class Portal(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
 
     tenders: Mapped[list["Tender"]] = relationship(back_populates="portal")
 
@@ -846,4 +849,333 @@ class ProcurementRule(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class BoqDocument(Base):
+    __tablename__ = "boq_documents"
+    __table_args__ = (
+        CheckConstraint("file_type IN ('xlsx', 'xls', 'pdf')", name="ck_boq_documents_file_type"),
+        CheckConstraint(
+            "extraction_status IN ('parsed', 'needs_review', 'failed')",
+            name="ck_boq_documents_status",
+        ),
+        Index("ix_boq_documents_org_tender", "organization_id", "tender_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
+    )
+    uploaded_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    file_type: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sheet_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    extraction_status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="needs_review", server_default="needs_review"
+    )
+    validation_summary: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    is_immutable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class BoqItem(Base):
+    """Immutable original extracted BOQ row. Manual edits go to boq_item_revisions."""
+
+    __tablename__ = "boq_items"
+    __table_args__ = (
+        CheckConstraint(
+            "extraction_confidence >= 0 AND extraction_confidence <= 1",
+            name="ck_boq_items_confidence",
+        ),
+        Index("ix_boq_items_org_tender_doc", "organization_id", "tender_id", "boq_document_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
+    )
+    boq_document_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("boq_documents.id", ondelete="CASCADE"), nullable=False
+    )
+    line_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    section_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    item_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    estimated_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    estimated_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    source_sheet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_row: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extraction_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    validation_flags: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    raw_row: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class BoqItemRevision(Base):
+    """Stores manual user corrections separately while preserving boq_items immutable."""
+
+    __tablename__ = "boq_item_revisions"
+    __table_args__ = (
+        UniqueConstraint("boq_item_id", "revision_number", name="uq_boq_item_revision_num"),
+        Index("ix_boq_item_revisions_org_item", "organization_id", "boq_item_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
+    )
+    boq_item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("boq_items.id", ondelete="CASCADE"), nullable=False
+    )
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    revised_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    section_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    item_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    estimated_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    estimated_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class Quotation(Base):
+    __tablename__ = "quotations"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'in_review', 'approved', 'rejected', 'submitted')",
+            name="ck_quotations_status",
+        ),
+        CheckConstraint(
+            "rounding_mode IN ('none', 'nearest_1', 'nearest_10', 'nearest_100')",
+            name="ck_quotations_rounding_mode",
+        ),
+        Index("ix_quotations_org_tender", "organization_id", "tender_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
+    )
+    boq_document_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("boq_documents.id", ondelete="SET NULL"), nullable=True
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    currency: Mapped[str] = mapped_column(Text, nullable=False, default="INR", server_default="INR")
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="draft", server_default="draft"
+    )
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_tax_inclusive: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    separate_cover_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    rounding_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, default="none", server_default="none"
+    )
+    subtotal_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    discount_total: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    additional_charges_total: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    taxable_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    tax_total: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    rounding_adjustment: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    grand_total: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class QuotationItem(Base):
+    __tablename__ = "quotation_items"
+    __table_args__ = (
+        UniqueConstraint("quotation_id", "boq_item_id", name="uq_quotation_boq_item"),
+        Index("ix_quotation_items_org_quotation", "organization_id", "quotation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    quotation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("quotations.id", ondelete="CASCADE"), nullable=False
+    )
+    boq_item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("boq_items.id", ondelete="CASCADE"), nullable=False
+    )
+    material_cost: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, default=Decimal("0.0000")
+    )
+    labour_cost: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, default=Decimal("0.0000")
+    )
+    equipment_cost: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, default=Decimal("0.0000")
+    )
+    other_direct_cost: Mapped[Decimal] = mapped_column(
+        Numeric(18, 4), nullable=False, default=Decimal("0.0000")
+    )
+    overhead_percent: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4), nullable=False, default=Decimal("0.0000")
+    )
+    profit_margin_percent: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4), nullable=False, default=Decimal("0.0000")
+    )
+    quoted_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    tax_rate_percent: Mapped[Decimal | None] = mapped_column(Numeric(8, 4), nullable=True)
+    item_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    tax_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class QuotationAdjustment(Base):
+    __tablename__ = "quotation_adjustments"
+    __table_args__ = (
+        CheckConstraint(
+            "adjustment_type IN ('discount', 'tax', 'charge')",
+            name="ck_quotation_adjustments_type",
+        ),
+        CheckConstraint(
+            "calc_mode IN ('percent', 'fixed')",
+            name="ck_quotation_adjustments_mode",
+        ),
+        Index("ix_quotation_adjustments_org_quotation", "organization_id", "quotation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    quotation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("quotations.id", ondelete="CASCADE"), nullable=False
+    )
+    adjustment_type: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    calc_mode: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    computed_amount: Mapped[Decimal] = mapped_column(
+        Numeric(18, 2), nullable=False, default=Decimal("0.00")
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class QuotationVersion(Base):
+    __tablename__ = "quotation_versions"
+    __table_args__ = (
+        UniqueConstraint("quotation_id", "version_number", name="uq_quotation_version_num"),
+        Index("ix_quotation_versions_org_quotation", "organization_id", "quotation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    quotation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("quotations.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    grand_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class QuotationApproval(Base):
+    __tablename__ = "quotation_approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('submitted', 'approved', 'rejected')",
+            name="ck_quotation_approvals_decision",
+        ),
+        Index("ix_quotation_approvals_org_quotation", "organization_id", "quotation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    quotation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("quotations.id", ondelete="CASCADE"), nullable=False
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    decided_by_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decision: Mapped[str] = mapped_column(Text, nullable=False)
+    comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

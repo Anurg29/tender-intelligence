@@ -24,7 +24,7 @@ export function Card({
       style={{
         background:
           p && tinted ? `linear-gradient(180deg, ${p.softBg} 0%, #ffffff 55%)` : "#ffffff",
-        border: "1px solid #dce7e5",
+        border: "1px solid #e2e8f0",
         borderRadius: 14,
         padding,
         boxShadow: "0 1px 3px rgba(8,36,43,0.04)",

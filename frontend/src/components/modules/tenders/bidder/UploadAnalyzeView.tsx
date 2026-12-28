@@ -99,7 +99,7 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
           label={
             elapsed < 1.8
               ? `Uploading ${activeFile?.name ?? "tender PDF"}...`
-              : "Extracting & indexing chunks..."
+              : "Reading clauses & eligibility rules..."
           }
           meta={`${activeFile?.sizeLabel ?? ""}${activeFile?.sizeLabel ? " · " : ""}${elapsed.toFixed(1)}s`}
         />
@@ -131,8 +131,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
             style={{
-              border: `2px dashed ${dragging ? "#0a6e62" : "#b8d0cc"}`,
-              background: dragging ? "#e8f5f2" : "#f5faf9",
+              border: `2px dashed ${dragging ? "#2563eb" : "#cbd5e1"}`,
+              background: dragging ? "#e8f5f2" : "#f8fafc",
               borderRadius: 16,
               padding: "46px 24px",
               textAlign: "center",
@@ -147,8 +147,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
                 width: 58,
                 height: 58,
                 borderRadius: 16,
-                background: "#e6f4f0",
-                color: "#08695c",
+                background: "#eff6ff",
+                color: "#2563eb",
                 display: "grid",
                 placeItems: "center",
               }}
@@ -156,10 +156,10 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
               <FileUp size={28} />
             </div>
             <div>
-              <strong style={{ fontSize: 17, display: "block", color: "#08242b" }}>
+              <strong style={{ fontSize: 17, display: "block", color: "#0f172a" }}>
                 {uploading ? "Analyzing your tender PDF..." : "Drag & drop your tender PDF here"}
               </strong>
-              <span style={{ fontSize: 13, color: "#5c7076" }}>
+              <span style={{ fontSize: 13, color: "#64748b" }}>
                 Supports official NIT, RFP, BoQ &amp; Corrigendum PDFs
               </span>
             </div>
@@ -200,15 +200,15 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
         <aside
           className="card"
           style={{
-            background: "#eef7f5",
-            borderColor: "#c2dfd8",
+            background: "#eff6ff",
+            borderColor: "#cbd5e1",
             display: "grid",
             gap: 14,
             alignSelf: "start",
           }}
         >
-          <strong style={{ fontSize: 16, color: "#08242b" }}>Document Insights</strong>
-          <p style={{ margin: 0, fontSize: 13, color: "#4b6369" }}>
+          <strong style={{ fontSize: 16, color: "#0f172a" }}>Document Insights</strong>
+          <p style={{ margin: 0, fontSize: 13, color: "#475569" }}>
             As soon as you upload a PDF, Tender Intelligence automatically extracts:
           </p>
           <div style={{ display: "grid", gap: 10 }}>
@@ -221,10 +221,10 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
                   gap: 9,
                   fontSize: 13.5,
                   fontWeight: 500,
-                  color: "#0b252c",
+                  color: "#0f172a",
                 }}
               >
-                <CheckCircle2 size={17} color="#0a6e62" />
+                <CheckCircle2 size={17} color="#2563eb" />
                 <span>{label}</span>
               </div>
             ))}
@@ -244,8 +244,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
                 width: 38,
                 height: 38,
                 borderRadius: 10,
-                background: "#e6f4f0",
-                color: "#08695c",
+                background: "#eff6ff",
+                color: "#2563eb",
                 display: "grid",
                 placeItems: "center",
                 flexShrink: 0,
@@ -254,8 +254,8 @@ export function UploadAnalyzeView({ defaultTier = "msme", onAnalyzed }: Props) {
               <Icon size={18} />
             </div>
             <div>
-              <strong style={{ fontSize: 13.5, color: "#08242b", display: "block" }}>{title}</strong>
-              <span style={{ fontSize: 12.5, color: "#5c7076" }}>{desc}</span>
+              <strong style={{ fontSize: 13.5, color: "#0f172a", display: "block" }}>{title}</strong>
+              <span style={{ fontSize: 12.5, color: "#64748b" }}>{desc}</span>
             </div>
           </div>
         ))}

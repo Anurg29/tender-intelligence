@@ -198,7 +198,7 @@ export function AskAiView({
               gap: 8,
               fontSize: 13,
               fontWeight: 600,
-              color: "#0b252c",
+              color: "#0f172a",
               paddingBottom: 10,
               cursor: "pointer",
             }}
@@ -279,10 +279,10 @@ export function AskAiView({
           status="loading"
           label={
             elapsed < 1.5
-              ? "Checking org context (CAG)..."
+              ? "Checking your company profile..."
               : elapsed < 4
-                ? "Searching tenders & PDFs (RAG)..."
-                : "Generating grounded answer..."
+                ? "Searching tender documents..."
+                : "Preparing your answer..."
           }
           meta={`${elapsed.toFixed(1)}s`}
         />
@@ -335,7 +335,7 @@ export function AskAiView({
             {result.compliance_rules && result.compliance_rules.length > 0 && (
               <div className="card">
                 <strong style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
-                  <Scale size={16} color="#08695c" /> Applicable Procurement Rules
+                  <Scale size={16} color="#2563eb" /> Applicable Procurement Rules
                 </strong>
                 <div style={{ display: "grid", gap: 10 }}>
                   {result.compliance_rules.map((rule) => (
@@ -388,7 +388,7 @@ export function AskAiView({
                 />
               ))}
               {!result.citations.length && (
-                <p style={{ margin: 0, fontSize: 13, color: "#5c7076" }}>
+                <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
                   No PDF citations matched this question yet. Upload a tender PDF for page-level
                   answers.
                 </p>

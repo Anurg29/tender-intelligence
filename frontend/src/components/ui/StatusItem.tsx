@@ -32,10 +32,10 @@ export function useElapsedSeconds(active: boolean): number {
 export function StatusItem({ status, label, meta, className = "" }: StatusItemProps) {
   const palette =
     status === "success"
-      ? { bg: "#eef7f5", border: "#b5ddd4", text: "#084c42", meta: "#08695c" }
+      ? { bg: "#eff6ff", border: "#bfdbfe", text: "#084c42", meta: "#2563eb" }
       : status === "error"
         ? { bg: "#fef2f2", border: "#fecaca", text: "#991b1b", meta: "#b91c1c" }
-        : { bg: "#f4f7f7", border: "#dce6e4", text: "#08242b", meta: "#334155" };
+        : { bg: "#f4f7f7", border: "#dce6e4", text: "#0f172a", meta: "#334155" };
 
   return (
     <div
@@ -64,8 +64,8 @@ export function StatusItem({ status, label, meta, className = "" }: StatusItemPr
             flexShrink: 0,
           }}
         >
-          {status === "loading" && <Spinner scale={0.44} color="#08695c" label={label} />}
-          {status === "success" && <CheckCircle2 size={16} color="#0a6e62" />}
+          {status === "loading" && <Spinner scale={0.44} color="#2563eb" label={label} />}
+          {status === "success" && <CheckCircle2 size={16} color="#2563eb" />}
           {status === "error" && <AlertCircle size={16} color="#b91c1c" />}
         </span>
         <span

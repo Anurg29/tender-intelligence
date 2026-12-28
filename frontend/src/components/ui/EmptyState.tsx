@@ -27,8 +27,8 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
             width: 48,
             height: 48,
             borderRadius: 14,
-            background: "#e6f4f0",
-            color: "#0a6e62",
+            background: "#eff6ff",
+            color: "#2563eb",
             display: "grid",
             placeItems: "center",
           }}
@@ -36,8 +36,8 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
           {icon}
         </div>
       )}
-      <strong style={{ fontSize: 15, color: "#08242b" }}>{title}</strong>
-      <p style={{ margin: 0, maxWidth: 420, fontSize: 13.5, color: "#5c7076" }}>{description}</p>
+      <strong style={{ fontSize: 15, color: "#0f172a" }}>{title}</strong>
+      <p style={{ margin: 0, maxWidth: 420, fontSize: 13.5, color: "#64748b" }}>{description}</p>
       {action && <div style={{ marginTop: 4 }}>{action}</div>}
     </div>
   );

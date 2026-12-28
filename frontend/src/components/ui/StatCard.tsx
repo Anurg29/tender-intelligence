@@ -33,7 +33,7 @@ export function StatCard({
         textAlign: "left",
         padding: 16,
         borderRadius: 14,
-        border: "1px solid #dce7e5",
+        border: "1px solid #e2e8f0",
         borderTop: `3px solid ${p.solid}`,
         background: `linear-gradient(180deg, ${p.softBg} 0%, #ffffff 50%)`,
         boxShadow: "0 1px 3px rgba(8,36,43,0.04)",
@@ -61,7 +61,7 @@ export function StatCard({
           {value}
         </strong>
         {subtitle && (
-          <span style={{ fontSize: 11.5, color: "#5c7076" }}>{subtitle}</span>
+          <span style={{ fontSize: 11.5, color: "#64748b" }}>{subtitle}</span>
         )}
       </div>
     </Tag>

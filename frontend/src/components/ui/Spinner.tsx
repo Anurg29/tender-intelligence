@@ -12,7 +12,7 @@ export interface SpinnerProps {
 }
 
 export function Spinner({
-  color = "#08242b",
+  color = "#0f172a",
   scale = 1,
   label = "Loading...",
   className = "",

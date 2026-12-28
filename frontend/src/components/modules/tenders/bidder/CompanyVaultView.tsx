@@ -6,6 +6,10 @@ import { PageHeader } from "@/components/modules/tenders/shared/PageHeader";
 import { Button } from "@/components/ui";
 import { apiClient } from "@/lib/api/tenders/api-client";
 import { computeVaultCompleteness } from "@/lib/services/tenders/vault-score";
+import {
+  validateCompanyVaultForm,
+  validateUserProfileForm,
+} from "@/lib/services/tenders/validators";
 import { WebsitesSyncView } from "@/components/modules/tenders/admin/WebsitesSyncView";
 import type {
   CategoryMaster,
@@ -52,9 +56,14 @@ export function CompanyVaultView({
 
   async function savePersonal(e: FormEvent) {
     e.preventDefault();
-    setSavingUser(true);
     setMsg("");
     setErr("");
+    const profileError = validateUserProfileForm(userForm);
+    if (profileError) {
+      setErr(profileError);
+      return;
+    }
+    setSavingUser(true);
     try {
       const updated = await apiClient.updateMe({
         full_name: userForm.full_name,
@@ -74,9 +83,14 @@ export function CompanyVaultView({
 
   async function saveVault(e: FormEvent) {
     e.preventDefault();
-    setSavingOrg(true);
     setMsg("");
     setErr("");
+    const vaultError = validateCompanyVaultForm(orgForm);
+    if (vaultError) {
+      setErr(vaultError);
+      return;
+    }
+    setSavingOrg(true);
     try {
       const updated = await apiClient.updateOrg({
         name: orgForm.name,
@@ -157,27 +171,27 @@ export function CompanyVaultView({
               cy={52}
               r={ringRadius}
               fill="none"
-              stroke={vaultStats.isComplete ? "#0a6e62" : "#d97706"}
+              stroke={vaultStats.isComplete ? "#2563eb" : "#d97706"}
               strokeWidth={10}
               strokeLinecap="round"
               strokeDasharray={`${ringDash} ${ringCirc - ringDash}`}
               transform="rotate(-90 52 52)"
             />
-            <text x={52} y={50} textAnchor="middle" fontSize={20} fontWeight={700} fill="#08242b">
+            <text x={52} y={50} textAnchor="middle" fontSize={20} fontWeight={700} fill="#0f172a">
               {vaultStats.score}%
             </text>
-            <text x={52} y={66} textAnchor="middle" fontSize={10} fill="#5c7076">
+            <text x={52} y={66} textAnchor="middle" fontSize={10} fill="#64748b">
               Complete
             </text>
           </svg>
         </div>
 
         <div style={{ display: "grid", gap: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#5c7076", textTransform: "uppercase" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
             Your Details
           </div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: "#08242b" }}>{orgForm.name}</div>
-          <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13, color: "#4b6369" }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{orgForm.name}</div>
+          <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13, color: "#475569" }}>
             <span>
               GST: <strong className="mono">{orgForm.gst_number || "Not set"}</strong>
             </span>
@@ -191,7 +205,7 @@ export function CompanyVaultView({
         </div>
 
         <div style={{ display: "grid", gap: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: "#5c7076", textTransform: "uppercase" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
             Certifications
           </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -390,7 +404,7 @@ export function CompanyVaultView({
                     className={`pill ${selected ? "pill-emerald" : "pill-slate"}`}
                     style={{
                       padding: "6px 12px",
-                      border: `1px solid ${selected ? "#0a6e62" : "#cbd5e1"}`,
+                      border: `1px solid ${selected ? "#2563eb" : "#cbd5e1"}`,
                     }}
                   >
                     {cat.display_name}
@@ -488,7 +502,7 @@ export function CompanyVaultView({
               </div>
             ))}
             {orgForm.past_projects.length === 0 && (
-              <p style={{ margin: 0, fontSize: 13, color: "#5c7076" }}>
+              <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
                 No past work orders added yet. Add completed projects to strengthen generated bid
                 packets.
               </p>

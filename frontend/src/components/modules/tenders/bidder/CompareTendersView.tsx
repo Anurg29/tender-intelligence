@@ -16,10 +16,10 @@ interface Props {
 }
 
 function TenderSliderCard({ tender, dark }: { tender: Tender; dark?: boolean }) {
-  const muted = dark ? "#b5cbd0" : "#5c7076";
-  const labelColor = dark ? "#7ec9b8" : "#08695c";
-  const tileBg = dark ? "rgba(255,255,255,0.08)" : "#f4f9f8";
-  const tileBorder = dark ? "rgba(255,255,255,0.14)" : "#dce7e5";
+  const muted = dark ? "#cbd5e1" : "#64748b";
+  const labelColor = dark ? "#93c5fd" : "#2563eb";
+  const tileBg = dark ? "rgba(255,255,255,0.08)" : "#f8fafc";
+  const tileBorder = dark ? "rgba(255,255,255,0.14)" : "#e2e8f0";
 
   return (
     <div style={{ padding: "26px 32px", display: "grid", gap: 18 }}>
@@ -102,7 +102,7 @@ export function CompareTendersView({
           title="Compare Tenders"
           subtitle="Pick any two tenders to compare value, EMD, deadline, and eligibility side-by-side."
         />
-        <div className="card" style={{ padding: 32, textAlign: "center", color: "#5c7076" }}>
+        <div className="card" style={{ padding: 32, textAlign: "center", color: "#64748b" }}>
           Upload or import at least 2 tenders to start comparing them.
         </div>
       </div>
@@ -250,15 +250,15 @@ export function CompareTendersView({
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 680 }}>
               <thead>
-                <tr style={{ background: "#f4f8f7", borderBottom: "1px solid #dfece9" }}>
-                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 12, color: "#4b6369", width: 170 }}>
+                <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 12, color: "#475569", width: 170 }}>
                     Metric
                   </th>
-                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 13.5, color: "#08242b" }}>
+                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 13.5, color: "#0f172a" }}>
                     <span className="pill pill-emerald" style={{ marginRight: 8 }}>A</span>
                     {tenderA.title}
                   </th>
-                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 13.5, color: "#08242b" }}>
+                  <th style={{ textAlign: "left", padding: "12px 16px", fontSize: 13.5, color: "#0f172a" }}>
                     <span className="pill pill-blue" style={{ marginRight: 8 }}>B</span>
                     {tenderB.title}
                   </th>
@@ -266,8 +266,8 @@ export function CompareTendersView({
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr key={row.label} style={{ borderBottom: "1px solid #ebf1f0" }}>
-                    <td style={{ padding: "12px 16px", fontSize: 12.5, fontWeight: 700, color: "#4b6369" }}>
+                  <tr key={row.label} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                    <td style={{ padding: "12px 16px", fontSize: 12.5, fontWeight: 700, color: "#475569" }}>
                       {row.label}
                     </td>
                     <td style={{ padding: "12px 16px", fontSize: 13.5, background: row.win === "a" ? "#f2fbf8" : "transparent" }}>
@@ -298,7 +298,7 @@ export function CompareTendersView({
           <div
             style={{
               padding: "14px 16px",
-              borderTop: "1px solid #ebf1f0",
+              borderTop: "1px solid #f1f5f9",
               display: "flex",
               justifyContent: "space-between",
               flexWrap: "wrap",

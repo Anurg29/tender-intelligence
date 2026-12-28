@@ -10,7 +10,7 @@ export default function TendersError({
   return (
     <div className="card" style={{ display: "grid", gap: 12 }}>
       <h2 style={{ margin: 0, color: "#991b1b" }}>Something went wrong loading Tenders</h2>
-      <p style={{ margin: 0, fontSize: 13.5, color: "#5c7076" }}>{error.message}</p>
+      <p style={{ margin: 0, fontSize: 13.5, color: "#64748b" }}>{error.message}</p>
       <div>
         <button type="button" className="btn btn-primary" onClick={reset}>
           Try Again

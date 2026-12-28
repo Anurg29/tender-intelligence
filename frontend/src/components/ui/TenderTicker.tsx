@@ -23,7 +23,7 @@ export function TenderTicker({ tenders, onSelect }: TenderTickerProps) {
         display: "flex",
         alignItems: "center",
         background: "#ffffff",
-        border: "1px solid #dce7e5",
+        border: "1px solid #e2e8f0",
         borderRadius: 12,
         overflow: "hidden",
         height: 42,
@@ -36,8 +36,8 @@ export function TenderTicker({ tenders, onSelect }: TenderTickerProps) {
           gap: 6,
           padding: "0 14px",
           height: "100%",
-          background: "#08242b",
-          color: "#5ec7b2",
+          background: "#0f172a",
+          color: "#60a5fa",
           fontSize: 11.5,
           fontWeight: 700,
           letterSpacing: "0.04em",
@@ -64,16 +64,16 @@ export function TenderTicker({ tenders, onSelect }: TenderTickerProps) {
                 border: 0,
                 background: "transparent",
                 padding: "0 18px",
-                borderRight: "1px solid #ebf1f0",
+                borderRight: "1px solid #f1f5f9",
                 cursor: onSelect ? "pointer" : "default",
                 whiteSpace: "nowrap",
                 fontSize: 12.5,
-                color: "#0b252c",
+                color: "#0f172a",
               }}
             >
               <span
                 className="mono"
-                style={{ fontSize: 11, fontWeight: 700, color: "#08695c" }}
+                style={{ fontSize: 11, fontWeight: 700, color: "#2563eb" }}
               >
                 {t.portal_slug.toUpperCase()}
               </span>
