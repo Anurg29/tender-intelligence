@@ -17,7 +17,7 @@ export const AnswerCardComponent = defineComponent({
     orgName: z.string().default("your workspace"),
   }),
   component: ({ props }) => (
-    <div className="card" style={{ background: "#eef7f5", borderColor: "#a7dcd0" }}>
+    <div className="card" style={{ background: "#eff6ff", borderColor: "#a7dcd0" }}>
       <div
         style={{
           display: "flex",
@@ -28,8 +28,8 @@ export const AnswerCardComponent = defineComponent({
           marginBottom: 12,
         }}
       >
-        <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, color: "#08242b" }}>
-          <BookOpenCheck size={18} color="#0a6e62" /> Answer
+        <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, color: "#0f172a" }}>
+          <BookOpenCheck size={18} color="#2563eb" /> Answer
         </strong>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {props.retrievalMode && (
@@ -45,7 +45,7 @@ export const AnswerCardComponent = defineComponent({
         </div>
       </div>
 
-      <p style={{ margin: "0 0 12px", lineHeight: 1.65, fontSize: 14.5, color: "#0b252c" }}>
+      <p style={{ margin: "0 0 12px", lineHeight: 1.65, fontSize: 14.5, color: "#0f172a" }}>
         {props.answer}
       </p>
 
@@ -58,7 +58,7 @@ export const AnswerCardComponent = defineComponent({
             border: "1px solid #cce6df",
           }}
         >
-          <strong style={{ fontSize: 12, color: "#08695c", display: "block", marginBottom: 6 }}>
+          <strong style={{ fontSize: 12, color: "#2563eb", display: "block", marginBottom: 6 }}>
             KEY TAKEAWAYS
           </strong>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 4 }}>
@@ -76,10 +76,10 @@ export const AnswerCardComponent = defineComponent({
           alignItems: "center",
           gap: 6,
           fontSize: 12,
-          color: "#4b6369",
+          color: "#475569",
         }}
       >
-        <Lock size={13} color="#0a6e62" />
+        <Lock size={13} color="#2563eb" />
         Strict organization-only access ({props.orgName}) — data never leaks across workspaces.
       </div>
     </div>
@@ -101,25 +101,25 @@ export const TenderSummaryTableComponent = defineComponent({
   component: ({ props }) =>
     props.rows.length === 0 ? null : (
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
-        <div style={{ padding: "12px 16px", borderBottom: "1px solid #dce7e5", fontWeight: 700, fontSize: 14, color: "#08242b" }}>
+        <div style={{ padding: "12px 16px", borderBottom: "1px solid #e2e8f0", fontWeight: 700, fontSize: 14, color: "#0f172a" }}>
           Matched Tenders ({props.rows.length})
         </div>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
-              <tr style={{ background: "#f4f9f8", textAlign: "left", color: "#4b6369" }}>
-                <th style={{ padding: "10px 14px", borderBottom: "1px solid #dce7e5" }}>Reference</th>
-                <th style={{ padding: "10px 14px", borderBottom: "1px solid #dce7e5" }}>Title</th>
-                <th style={{ padding: "10px 14px", borderBottom: "1px solid #dce7e5" }}>Key Details</th>
+              <tr style={{ background: "#f8fafc", textAlign: "left", color: "#475569" }}>
+                <th style={{ padding: "10px 14px", borderBottom: "1px solid #e2e8f0" }}>Reference</th>
+                <th style={{ padding: "10px 14px", borderBottom: "1px solid #e2e8f0" }}>Title</th>
+                <th style={{ padding: "10px 14px", borderBottom: "1px solid #e2e8f0" }}>Key Details</th>
               </tr>
             </thead>
             <tbody>
               {props.rows.map((r, i) => (
-                <tr key={i} style={{ borderBottom: "1px solid #ebf1f0" }}>
-                  <td className="mono" style={{ padding: "10px 14px", fontSize: 12, color: "#08695c", whiteSpace: "nowrap" }}>
+                <tr key={i} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                  <td className="mono" style={{ padding: "10px 14px", fontSize: 12, color: "#2563eb", whiteSpace: "nowrap" }}>
                     {r.reference}
                   </td>
-                  <td style={{ padding: "10px 14px", fontWeight: 600, color: "#08242b" }}>{r.title}</td>
+                  <td style={{ padding: "10px 14px", fontWeight: 600, color: "#0f172a" }}>{r.title}</td>
                   <td style={{ padding: "10px 14px", color: "#475569" }}>{r.summary}</td>
                 </tr>
               ))}
@@ -143,12 +143,12 @@ export const RuleNoticeComponent = defineComponent({
       style={{
         padding: 12,
         borderRadius: 10,
-        background: "#f4f9f8",
+        background: "#f8fafc",
         border: "1px solid #d5e6e2",
       }}
     >
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-        <Scale size={14} color="#08695c" />
+        <Scale size={14} color="#2563eb" />
         <span className="pill pill-blue mono">{props.ruleCode}</span>
         <strong style={{ fontSize: 13 }}>{props.title}</strong>
       </div>
@@ -185,19 +185,19 @@ export const CitationCardComponent = defineComponent({
           padding: 12,
           borderRadius: 10,
           background: "#f6faf9",
-          border: "1px solid #dce7e5",
+          border: "1px solid #e2e8f0",
         }}
       >
         <span className={`pill ${badgeClass}`} style={{ marginBottom: 6, display: "inline-flex" }}>
           {badgeLabel}
         </span>
         {props.sectionPath && !isVault && !isRecord && (
-          <div style={{ fontSize: 12, fontWeight: 600, color: "#08242b", marginBottom: 4 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#0f172a", marginBottom: 4 }}>
             {props.sectionPath}
           </div>
         )}
         {isRecord && props.title && (
-          <div style={{ fontSize: 12, fontWeight: 600, color: "#08242b", marginBottom: 4 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#0f172a", marginBottom: 4 }}>
             {props.title}
           </div>
         )}

@@ -352,7 +352,7 @@ export function TendersDiscoveryView({
             alignItems: "center",
             flexWrap: "wrap",
             gap: 12,
-            borderTop: "1px solid #ebf1f0",
+            borderTop: "1px solid #f1f5f9",
             paddingTop: 12,
           }}
         >
@@ -379,7 +379,7 @@ export function TendersDiscoveryView({
               })}
             </div>
 
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "#08242b" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, color: "#0f172a" }}>
               <input
                 type="checkbox"
                 checked={Boolean(filters.msme_exempt)}
@@ -407,11 +407,11 @@ export function TendersDiscoveryView({
                 })
               }
               style={{
-                border: "1px solid #cde0dc",
+                border: "1px solid #cbd5e1",
                 borderRadius: 999,
                 padding: "6px 12px",
                 background: "#ffffff",
-                color: "#08242b",
+                color: "#0f172a",
                 fontSize: 12.5,
                 fontWeight: 600,
               }}
@@ -426,7 +426,7 @@ export function TendersDiscoveryView({
               style={{
                 border: 0,
                 background: "none",
-                color: "#08695c",
+                color: "#2563eb",
                 fontSize: 12.5,
                 fontWeight: 600,
                 display: "inline-flex",
@@ -438,7 +438,7 @@ export function TendersDiscoveryView({
               <RotateCcw size={13} /> Clear All
             </button>
 
-            <span style={{ fontSize: 12.5, color: "#5c7076" }}>
+            <span style={{ fontSize: 12.5, color: "#64748b" }}>
               Showing <strong>{tenders.length}</strong> of <strong>{total}</strong> tender(s)
               {filters.q ? ` matching "${filters.q}"` : ""}
             </span>
@@ -450,8 +450,8 @@ export function TendersDiscoveryView({
         <div
           className="card"
           style={{
-            background: "#eef6f4",
-            borderColor: "#b5ddd4",
+            background: "#eff6ff",
+            borderColor: "#bfdbfe",
             padding: 14,
             display: "flex",
             justifyContent: "space-between",
@@ -461,13 +461,13 @@ export function TendersDiscoveryView({
           }}
         >
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#08695c", fontWeight: 700 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#2563eb", fontWeight: 700 }}>
               <Sparkles size={14} /> Top Personalized Match ({suggestions[0].score}% Compatibility)
             </div>
             <strong style={{ fontSize: 15, display: "block", marginTop: 4 }}>
               {suggestions[0].tender.title}
             </strong>
-            <span style={{ fontSize: 12, color: "#4b6369" }}>{suggestions[0].reason}</span>
+            <span style={{ fontSize: 12, color: "#475569" }}>{suggestions[0].reason}</span>
           </div>
           <Button
             variant="primary"
@@ -484,25 +484,25 @@ export function TendersDiscoveryView({
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 880 }}>
             <thead>
-              <tr style={{ background: "#f4f8f7", borderBottom: "1px solid #dfece9" }}>
+              <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
                 {onCompareSelected && (
-                  <th style={{ textAlign: "center", padding: "11px 8px 11px 14px", fontSize: 11, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", width: 42 }}>
+                  <th style={{ textAlign: "center", padding: "11px 8px 11px 14px", fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", width: 42 }}>
                     Cmp
                   </th>
                 )}
-                <th style={{ textAlign: "left", padding: "11px 16px", fontSize: 11.5, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                <th style={{ textAlign: "left", padding: "11px 16px", fontSize: 11.5, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                   Tender & Authority
                 </th>
-                <th style={{ textAlign: "left", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", letterSpacing: "0.04em", width: 290 }}>
+                <th style={{ textAlign: "left", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.04em", width: 290 }}>
                   Sector & Badges
                 </th>
-                <th style={{ textAlign: "right", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 120 }}>
+                <th style={{ textAlign: "right", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 120 }}>
                   Est. Value
                 </th>
-                <th style={{ textAlign: "right", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 115 }}>
+                <th style={{ textAlign: "right", padding: "11px 14px", fontSize: 11.5, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 115 }}>
                   Due Date
                 </th>
-                <th style={{ textAlign: "right", padding: "11px 16px", fontSize: 11.5, fontWeight: 700, color: "#4b6369", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 235 }}>
+                <th style={{ textAlign: "right", padding: "11px 16px", fontSize: 11.5, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.04em", whiteSpace: "nowrap", width: 235 }}>
                   Actions
                 </th>
               </tr>
@@ -513,9 +513,9 @@ export function TendersDiscoveryView({
                 return (
                   <tr
                     key={t.id}
-                    style={{ borderBottom: "1px solid #ebf1f0" }}
+                    style={{ borderBottom: "1px solid #f1f5f9" }}
                     onMouseEnter={(e) => {
-                      e.currentTarget.style.background = "#f9fcfb";
+                      e.currentTarget.style.background = "#f8fafc";
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = "transparent";
@@ -532,10 +532,10 @@ export function TendersDiscoveryView({
                       </td>
                     )}
                     <td style={{ padding: "14px 16px", verticalAlign: "middle" }}>
-                      <div style={{ fontWeight: 600, fontSize: 14, color: "#08242b", lineHeight: 1.4 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14, color: "#0f172a", lineHeight: 1.4 }}>
                         {t.title}
                       </div>
-                      <div style={{ fontSize: 12, color: "#5c7076", marginTop: 3 }}>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 3 }}>
                         {t.issuing_authority || t.portal_slug} ·{" "}
                         <span className="mono">{t.reference_number}</span>
                       </div>
@@ -563,13 +563,13 @@ export function TendersDiscoveryView({
                     </td>
 
                     <td style={{ padding: "14px 14px", verticalAlign: "middle", textAlign: "right", whiteSpace: "nowrap" }}>
-                      <span className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: "#08242b" }}>
+                      <span className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: "#0f172a" }}>
                         {t.estimated_value_inr != null ? formatInrCompact(t.estimated_value_inr) : "—"}
                       </span>
                     </td>
 
                     <td style={{ padding: "14px 14px", verticalAlign: "middle", textAlign: "right", whiteSpace: "nowrap" }}>
-                      <strong className="mono" style={{ fontSize: 12.5, color: "#08242b" }}>
+                      <strong className="mono" style={{ fontSize: 12.5, color: "#0f172a" }}>
                         {formatShortDate(t.deadline_at)}
                       </strong>
                     </td>
@@ -596,7 +596,7 @@ export function TendersDiscoveryView({
           </table>
 
           {!tenders.length && !loading && (
-            <div style={{ padding: 36, textAlign: "center", color: "#5c7076" }}>
+            <div style={{ padding: 36, textAlign: "center", color: "#64748b" }}>
               <p style={{ margin: "0 0 12px", fontSize: 14 }}>
                 No tenders match these filters yet.
               </p>
@@ -627,7 +627,7 @@ export function TendersDiscoveryView({
         <div
           style={{
             padding: "14px 18px",
-            borderTop: "1px solid #ebf1f0",
+            borderTop: "1px solid #f1f5f9",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -635,17 +635,17 @@ export function TendersDiscoveryView({
             flexWrap: "wrap",
           }}
         >
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#5c7076" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#64748b" }}>
             Rows per page
             <select
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
               style={{
-                border: "1px solid #cde0dc",
+                border: "1px solid #cbd5e1",
                 borderRadius: 8,
                 padding: "4px 8px",
                 background: "#ffffff",
-                color: "#08242b",
+                color: "#0f172a",
                 fontSize: 12.5,
               }}
             >
@@ -702,7 +702,7 @@ export function TendersDiscoveryView({
             </PaginationContent>
           </Pagination>
 
-          <span className="mono" style={{ fontSize: 12, color: "#5c7076" }}>
+          <span className="mono" style={{ fontSize: 12, color: "#64748b" }}>
             Page {page} of {totalPages}
           </span>
         </div>
@@ -712,7 +712,7 @@ export function TendersDiscoveryView({
         <div className="modal-backdrop" onClick={() => setShowBulkModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h3 style={{ margin: 0, fontSize: 18, color: "#08242b" }}>Import Tenders (Bulk JSON)</h3>
+              <h3 style={{ margin: 0, fontSize: 18, color: "#0f172a" }}>Import Tenders (Bulk JSON)</h3>
               <button
                 type="button"
                 className="icon-btn"
@@ -722,9 +722,9 @@ export function TendersDiscoveryView({
                 <X size={16} />
               </button>
             </div>
-            <p style={{ margin: "0 0 12px", fontSize: 13, color: "#5c7076" }}>
+            <p style={{ margin: "0 0 12px", fontSize: 13, color: "#64748b" }}>
               Paste a JSON array <code>[...]</code> or <code>{'{ "items": [...] }'}</code> to upload
-              up to 500 tenders via <code>POST /api/v1/tenders/bulk</code>.
+              up to 500 tenders at once.
             </p>
             {bulkError && <div className="notice-banner notice-error" style={{ marginBottom: 10 }}>{bulkError}</div>}
             <form onSubmit={handleBulkImport} style={{ display: "grid", gap: 12 }}>

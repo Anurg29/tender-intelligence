@@ -17,7 +17,7 @@ interface AnalyticsProps {
   summary: TenderSummary | null;
 }
 
-const DONUT_COLORS = ["#0a6e62", "#0ea5e9", "#f59e0b", "#10b981", "#6366f1", "#64748b"];
+const DONUT_COLORS = ["#2563eb", "#0ea5e9", "#f59e0b", "#10b981", "#6366f1", "#64748b"];
 
 export function AnalyticsView({ summary }: AnalyticsProps) {
   const categories = [...(summary?.by_category ?? [])].sort((a, b) => b.total - a.total);
@@ -49,12 +49,12 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-icon" style={{ background: "#e6f4f0", color: "#08695c" }}>
+          <div className="kpi-icon" style={{ background: "#eff6ff", color: "#2563eb" }}>
             <BarChart3 size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#5c7076" }}>Active Tenders</div>
-            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
+            <div style={{ fontSize: 12, color: "#64748b" }}>Active Tenders</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#0f172a" }}>
               {summary?.open_count ?? 0} / {totalTenders}
             </strong>
           </div>
@@ -64,7 +64,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
             <ShieldCheck size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#5c7076" }}>MSME Share</div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>MSME Share</div>
             <strong className="mono" style={{ fontSize: 22, color: "#15803d" }}>
               {msmeShare}% ({summary?.msme_exempt_count ?? 0})
             </strong>
@@ -75,7 +75,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
             <CalendarClock size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#5c7076" }}>Closing in 7 Days</div>
+            <div style={{ fontSize: 12, color: "#64748b" }}>Closing in 7 Days</div>
             <strong className="mono" style={{ fontSize: 22, color: "#b45309" }}>
               {summary?.closing_within_7_days ?? 0}
             </strong>
@@ -86,8 +86,8 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
             <Globe size={20} />
           </div>
           <div>
-            <div style={{ fontSize: 12, color: "#5c7076" }}>Tracked Portals</div>
-            <strong className="mono" style={{ fontSize: 22, color: "#08242b" }}>
+            <div style={{ fontSize: 12, color: "#64748b" }}>Tracked Portals</div>
+            <strong className="mono" style={{ fontSize: 22, color: "#0f172a" }}>
               {summary?.by_portal.length ?? 0}
             </strong>
           </div>
@@ -96,7 +96,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
 
       <div className="detail-grid-2">
         <div className="card">
-          <strong style={{ display: "block", fontSize: 15, marginBottom: 16, color: "#08242b" }}>
+          <strong style={{ display: "block", fontSize: 15, marginBottom: 16, color: "#0f172a" }}>
             Sectors Distribution
           </strong>
           {donutData.length > 0 ? (
@@ -123,10 +123,10 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
                   offset += dash;
                   return node;
                 })}
-                <text x={78} y={74} textAnchor="middle" fontSize={24} fontWeight={700} fill="#08242b">
+                <text x={78} y={74} textAnchor="middle" fontSize={24} fontWeight={700} fill="#0f172a">
                   {totalTenders}
                 </text>
-                <text x={78} y={94} textAnchor="middle" fontSize={11} fill="#5c7076">
+                <text x={78} y={94} textAnchor="middle" fontSize={11} fill="#64748b">
                   Tenders
                 </text>
               </svg>
@@ -164,7 +164,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
               </div>
             </div>
           ) : (
-            <p style={{ color: "#5c7076", fontSize: 13, margin: 0 }}>
+            <p style={{ color: "#64748b", fontSize: 13, margin: 0 }}>
               No category metrics recorded yet.
             </p>
           )}
@@ -173,7 +173,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
         <div style={{ display: "grid", gap: 16 }}>
           <div className="card">
             <strong style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-              <IndianRupee size={17} color="#08695c" /> Top Budget Brackets
+              <IndianRupee size={17} color="#2563eb" /> Top Budget Brackets
             </strong>
             <div style={{ display: "grid", gap: 12 }}>
               {(summary?.by_budget_bracket ?? []).map((b) => (
@@ -196,7 +196,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
                       style={{
                         width: `${Math.round((b.total / maxBracket) * 100)}%`,
                         height: "100%",
-                        background: "linear-gradient(90deg, #08695c, #0ea5e9)",
+                        background: "linear-gradient(90deg, #2563eb, #0ea5e9)",
                         borderRadius: 999,
                       }}
                     />
@@ -204,7 +204,7 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
                 </div>
               ))}
               {!(summary?.by_budget_bracket?.length ?? 0) && (
-                <p style={{ color: "#5c7076", fontSize: 13, margin: 0 }}>
+                <p style={{ color: "#64748b", fontSize: 13, margin: 0 }}>
                   Budget distribution appears once tenders are indexed.
                 </p>
               )}
@@ -222,18 +222,18 @@ export function AnalyticsView({ summary }: AnalyticsProps) {
                     justifyContent: "space-between",
                     padding: "10px 12px",
                     borderRadius: 10,
-                    background: "#f5faf9",
-                    border: "1px solid #dce7e5",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
                   }}
                 >
                   <strong className="mono" style={{ fontSize: 13 }}>{p.portal_slug}</strong>
-                  <span className="mono" style={{ fontSize: 13, color: "#4b6369" }}>
+                  <span className="mono" style={{ fontSize: 13, color: "#475569" }}>
                     {p.open_count} open / {p.total} total
                   </span>
                 </div>
               ))}
               {!(summary?.by_portal.length ?? 0) && (
-                <p style={{ color: "#5c7076", fontSize: 13, margin: 0 }}>No portal counts recorded yet.</p>
+                <p style={{ color: "#64748b", fontSize: 13, margin: 0 }}>No portal counts recorded yet.</p>
               )}
             </div>
           </div>
@@ -290,15 +290,15 @@ export function AlertsView({ alerts, onOpenTenderId }: AlertsProps) {
               gap: 12,
               padding: 14,
               borderRadius: 12,
-              background: al.severity === "warning" ? "#fffbeb" : "#f5faf9",
-              border: `1px solid ${al.severity === "warning" ? "#fde68a" : "#dce7e5"}`,
+              background: al.severity === "warning" ? "#fffbeb" : "#f8fafc",
+              border: `1px solid ${al.severity === "warning" ? "#fde68a" : "#e2e8f0"}`,
             }}
           >
             <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
               {al.kind === "deadline" ? (
                 <CalendarClock size={18} color="#d97706" />
               ) : (
-                <BellRing size={18} color="#08695c" />
+                <BellRing size={18} color="#2563eb" />
               )}
               <div>
                 <strong style={{ fontSize: 14 }}>{al.title}</strong>
@@ -320,7 +320,7 @@ export function AlertsView({ alerts, onOpenTenderId }: AlertsProps) {
           </div>
         ))}
         {!alerts.length && (
-          <p style={{ margin: 0, color: "#5c7076", fontSize: 13 }}>
+          <p style={{ margin: 0, color: "#64748b", fontSize: 13 }}>
             No urgent deadlines or sync updates right now.
           </p>
         )}

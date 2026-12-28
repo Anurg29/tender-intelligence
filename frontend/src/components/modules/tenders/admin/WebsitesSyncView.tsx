@@ -50,7 +50,7 @@ export function WebsitesSyncView({ websites, onRefresh }: Props) {
       const res = await apiClient.syncWebsiteNow(id);
       setNotice(
         res.content_changed
-          ? `Content changed — swapped is_current index (${res.chunks_indexed} chunks).`
+          ? `Updated live tender catalog (${res.chunks_indexed} clauses refreshed).`
           : `Unchanged — next fetch scheduled for ${formatShortDate(res.next_fetch_at)}.`,
       );
       await onRefresh();
@@ -64,7 +64,7 @@ export function WebsitesSyncView({ websites, onRefresh }: Props) {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 24, color: "#08242b" }}>
+        <h1 style={{ margin: 0, fontSize: 24, color: "#0f172a" }}>
           4-Hour Website URL Sync &amp; Atomic Index Swap
         </h1>
         <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
@@ -134,7 +134,7 @@ export function WebsitesSyncView({ websites, onRefresh }: Props) {
             >
               <div>
                 <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <Globe size={15} color="#08695c" /> {w.name}
+                  <Globe size={15} color="#2563eb" /> {w.name}
                 </strong>
                 <div className="mono" style={{ fontSize: 12, color: "#64748b", marginTop: 3 }}>
                   {w.website_url}

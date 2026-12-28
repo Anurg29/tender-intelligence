@@ -14,8 +14,8 @@ export default function TendersLoading() {
         }}
       >
         <div style={{ display: "grid", justifyItems: "center", gap: 10 }}>
-          <Spinner color="#0a6e62" scale={1.35} label="Loading tenders..." />
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: "#4b6369" }}>
+          <Spinner color="#2563eb" scale={1.35} label="Loading tenders..." />
+          <span style={{ fontSize: 13.5, fontWeight: 600, color: "#475569" }}>
             Loading workspace...
           </span>
         </div>

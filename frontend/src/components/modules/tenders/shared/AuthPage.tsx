@@ -14,6 +14,11 @@ import {
   sessionStore,
   type StoredSession,
 } from "@/lib/api/tenders/api-client";
+import {
+  validateEmail,
+  validateFullName,
+  validatePassword,
+} from "@/lib/services/tenders/validators";
 import type { LoginOtpChallengeResponse } from "@/types/tenders/api";
 
 interface Props {
@@ -87,6 +92,27 @@ export function AuthPage({
     if (lockoutSeconds > 0) return;
     setError("");
     setInfoMessage("");
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+    if (mode === "register") {
+      const nameErr = validateFullName(fullName, "Full name");
+      if (nameErr) {
+        setError(nameErr);
+        return;
+      }
+      if (orgName.trim().length < 2) {
+        setError("Organization name must be at least 2 characters.");
+        return;
+      }
+      const pwErr = validatePassword(password, { minLength: 8 });
+      if (pwErr) {
+        setError(pwErr);
+        return;
+      }
+    }
     setBusy(true);
     try {
       if (mode === "login") {
@@ -212,17 +238,17 @@ export function AuthPage({
   }
 
   return (
-    <div className="grid min-h-screen bg-gradient-to-b from-[#dfecea] via-[#e9f1f0] to-[#eef3f3] text-[#0b252c] lg:grid-cols-[0.9fr_1.1fr]">
+    <div className="grid min-h-screen bg-gradient-to-b from-[#e2e8f0] via-[#e9f1f0] to-[#eef3f3] text-[#0f172a] lg:grid-cols-[0.9fr_1.1fr]">
       {/* Left Brand Panel (matches dashboard sidebar & landing footer) */}
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-[#08242b] p-10 text-white lg:flex xl:p-14">
+      <aside className="relative hidden flex-col justify-between overflow-hidden bg-[#0f172a] p-10 text-white lg:flex xl:p-14">
         <PixiHero3D variant="panel" />
         <div
           aria-hidden="true"
-          className="ti-aurora-blob pointer-events-none absolute -bottom-28 -right-24 h-[380px] w-[380px] rounded-full bg-[#0a6e62]/30 blur-3xl"
+          className="ti-aurora-blob pointer-events-none absolute -bottom-28 -right-24 h-[380px] w-[380px] rounded-full bg-[#2563eb]/30 blur-3xl"
         />
         <div
           aria-hidden="true"
-          className="ti-aurora-blob pointer-events-none absolute -left-24 top-20 h-[280px] w-[280px] rounded-full bg-[#5ec7b2]/20 blur-3xl"
+          className="ti-aurora-blob pointer-events-none absolute -left-24 top-20 h-[280px] w-[280px] rounded-full bg-[#60a5fa]/20 blur-3xl"
           style={{ animationDelay: "-4s" }}
         />
 
@@ -231,21 +257,21 @@ export function AuthPage({
           onClick={onBack}
           className="relative z-10 flex w-fit items-center gap-2.5 text-left transition-opacity hover:opacity-90"
         >
-          <div className="grid h-10 w-10 place-items-center rounded-lg bg-[#0d353e] text-[#5ec7b2] ring-1 ring-inset ring-white/10">
+          <div className="grid h-10 w-10 place-items-center rounded-lg bg-[#1e293b] text-[#60a5fa] ring-1 ring-inset ring-white/10">
             <Gavel size={19} />
           </div>
           <div>
             <div className="text-[18px] font-bold leading-tight tracking-[-0.01em] text-white">
               Tender Intelligence
             </div>
-            <div className="text-[11px] font-medium text-[#7ec9b8]">
+            <div className="text-[11px] font-medium text-[#93c5fd]">
               Find · Analyze · Bid &amp; Win
             </div>
           </div>
         </button>
 
         <div className="relative z-10 max-w-md">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/8 px-3 py-1 text-[12px] font-semibold text-[#7ec9b8]">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/8 px-3 py-1 text-[12px] font-semibold text-[#93c5fd]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#34d399]" />
             AI Procurement for India
           </span>
@@ -254,7 +280,7 @@ export function AuthPage({
             Find the right tenders. Bid with confidence.
           </h1>
 
-          <p className="mt-4 text-[15px] leading-relaxed text-[#b5cbd0]">
+          <p className="mt-4 text-[15px] leading-relaxed text-[#cbd5e1]">
             One workspace to discover live tenders, verify eligibility clauses,
             and prepare compliant bids faster.
           </p>
@@ -264,7 +290,7 @@ export function AuthPage({
               <li key={item} className="flex items-start gap-2.5">
                 <CheckCircle2
                   size={17}
-                  className="mt-0.5 shrink-0 text-[#49c5aa]"
+                  className="mt-0.5 shrink-0 text-[#3b82f6]"
                 />
                 <span>{item}</span>
               </li>
@@ -281,7 +307,7 @@ export function AuthPage({
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden p-5 sm:p-8 lg:min-h-0">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-24 h-[360px] w-[360px] rounded-full bg-[#0a6e62]/10 blur-3xl"
+          className="pointer-events-none absolute -right-24 -top-24 h-[360px] w-[360px] rounded-full bg-[#2563eb]/10 blur-3xl"
         />
 
         <div
@@ -291,18 +317,18 @@ export function AuthPage({
           <button
             type="button"
             onClick={onBack}
-            className="mb-5 inline-flex items-center gap-1.5 rounded-lg border border-[#d4dfe2] bg-[#f6f9f9] px-3 py-1.5 text-[13px] font-semibold text-[#1d3c44] transition-colors hover:bg-[#e9f1f0]"
+            className="mb-5 inline-flex items-center gap-1.5 rounded-lg border border-[#d4dfe2] bg-[#f8fafc] px-3 py-1.5 text-[13px] font-semibold text-[#1e293b] transition-colors hover:bg-[#e9f1f0]"
           >
             <ArrowLeft size={14} />
             Back
           </button>
 
           <div className="mb-5 flex items-center gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#08242b] text-[#5ec7b2] shadow-xs">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#0f172a] text-[#60a5fa] shadow-xs">
               <Gavel size={18} />
             </div>
             <div>
-              <h2 className="m-0 text-[20px] font-bold tracking-[-0.015em] text-[#08242b]">
+              <h2 className="m-0 text-[20px] font-bold tracking-[-0.015em] text-[#0f172a]">
                 {mode === "login"
                   ? "Sign in to Workspace"
                   : mode === "register"
@@ -311,7 +337,7 @@ export function AuthPage({
                       ? "Reset Your Password"
                       : "Set New Password"}
               </h2>
-              <p className="m-0 mt-0.5 text-[13px] text-[#586e74]">
+              <p className="m-0 mt-0.5 text-[13px] text-[#64748b]">
                 Multi-tenant procurement &amp; AI bid compliance platform
               </p>
             </div>
@@ -354,7 +380,7 @@ export function AuthPage({
                 </div>
               </div>
 
-              <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+              <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
                 6-Digit Email OTP
                 <input
                   required
@@ -365,24 +391,24 @@ export function AuthPage({
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   placeholder="123456"
-                  className="h-12 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-center text-[20px] font-bold tracking-[0.4em] text-[#0b252c] placeholder:text-[#74888e] focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                  className="h-12 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-center text-[20px] font-bold tracking-[0.4em] text-[#0f172a] placeholder:text-[#74888e] focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
                 />
               </label>
 
               <button
                 disabled={busy || lockoutSeconds > 0 || otpCode.length !== 6}
                 type="submit"
-                className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-1 h-11 w-full rounded-lg bg-[#2563eb] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {busy ? "Verifying..." : "Verify OTP & Sign In"}
               </button>
 
-              <div className="flex items-center justify-between text-[13px] text-[#586e74]">
+              <div className="flex items-center justify-between text-[13px] text-[#64748b]">
                 <button
                   type="button"
                   disabled={busy || resendCooldown > 0 || lockoutSeconds > 0}
                   onClick={handleResendOtp}
-                  className="font-semibold text-[#08695c] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  className="font-semibold text-[#2563eb] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : "Resend OTP"}
                 </button>
@@ -393,7 +419,7 @@ export function AuthPage({
                     setOtpCode("");
                     setError("");
                   }}
-                  className="font-medium text-[#586e74] hover:underline"
+                  className="font-medium text-[#64748b] hover:underline"
                 >
                   Back to password
                 </button>
@@ -401,10 +427,10 @@ export function AuthPage({
             </form>
           ) : mode === "forgot" ? (
           <form onSubmit={handleForgotPassword} className="grid gap-3.5">
-            <p className="m-0 text-[13px] text-[#586e74]">
+            <p className="m-0 text-[13px] text-[#64748b]">
               Enter your registered work email to generate a single-use password reset token.
             </p>
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               Work Email
               <input
                 required
@@ -412,20 +438,20 @@ export function AuthPage({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="owner@company.in"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
             <button
               disabled={busy}
               type="submit"
-              className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-1 h-11 w-full rounded-lg bg-[#2563eb] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busy ? "Requesting..." : "Request Reset Token"}
             </button>
           </form>
           ) : mode === "reset" ? (
           <form onSubmit={handleResetPassword} className="grid gap-3.5">
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               Reset Token
               <input
                 required
@@ -433,10 +459,10 @@ export function AuthPage({
                 value={resetToken}
                 onChange={(e) => setResetToken(e.target.value)}
                 placeholder="Paste your password reset token"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[13px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[13px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               New Password (min 8 chars)
               <input
                 required
@@ -446,10 +472,10 @@ export function AuthPage({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="••••••••"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               Confirm New Password
               <input
                 required
@@ -459,13 +485,13 @@ export function AuthPage({
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="••••••••"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
             <button
               disabled={busy}
               type="submit"
-              className="mt-1 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-1 h-11 w-full rounded-lg bg-[#2563eb] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busy ? "Updating..." : "Update Password"}
             </button>
@@ -474,30 +500,30 @@ export function AuthPage({
           <form onSubmit={handleSubmit} className="grid gap-3.5">
             {mode === "register" && (
               <>
-                <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+                <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
                   Full Name
                   <input
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Asha Patil"
-                    className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                    className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
                   />
                 </label>
-                <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+                <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
                   Business / Organization Name
                   <input
                     required
                     value={orgName}
                     onChange={(e) => setOrgName(e.target.value)}
                     placeholder="Surya Solar MSME Pvt Ltd"
-                    className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                    className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
                   />
                 </label>
               </>
             )}
 
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               Work Email
               <input
                 required
@@ -505,11 +531,11 @@ export function AuthPage({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="owner@company.in"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
 
-            <label className="grid gap-1.5 text-[13px] font-semibold text-[#234048]">
+            <label className="grid gap-1.5 text-[13px] font-semibold text-[#334155]">
               <span className="flex items-center justify-between">
                 <span>{mode === "register" ? "Password (min 8 chars)" : "Password"}</span>
                 {mode === "login" && (
@@ -520,7 +546,7 @@ export function AuthPage({
                       setInfoMessage("");
                       setMode("forgot");
                     }}
-                    className="text-[12.5px] font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                    className="text-[12.5px] font-semibold text-[#2563eb] transition-colors hover:text-[#1e40af] hover:underline"
                   >
                     Forgot password?
                   </button>
@@ -534,14 +560,14 @@ export function AuthPage({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f6f9f9] px-3.5 text-[14px] font-normal text-[#0b252c] placeholder:text-[#74888e] transition-colors focus:border-[#0a6e62] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0a6e62]/15"
+                className="h-11 w-full rounded-lg border border-[#cfdadd] bg-[#f8fafc] px-3.5 text-[14px] font-normal text-[#0f172a] placeholder:text-[#74888e] transition-colors focus:border-[#2563eb] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563eb]/15"
               />
             </label>
 
             <button
               disabled={busy || lockoutSeconds > 0}
               type="submit"
-              className="mt-1.5 h-11 w-full rounded-lg bg-[#08695c] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#065348] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-1.5 h-11 w-full rounded-lg bg-[#2563eb] text-[14.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {lockoutSeconds > 0
                 ? `Locked (${formatCountdown(lockoutSeconds)})`
@@ -554,7 +580,7 @@ export function AuthPage({
           </form>
           )}
 
-          <div className="mt-5 text-center text-[13.5px] text-[#586e74]">
+          <div className="mt-5 text-center text-[13.5px] text-[#64748b]">
             {mode === "login" ? (
               <>
                 New business?{" "}
@@ -565,7 +591,7 @@ export function AuthPage({
                     setInfoMessage("");
                     setMode("register");
                   }}
-                  className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                  className="font-semibold text-[#2563eb] transition-colors hover:text-[#1e40af] hover:underline"
                 >
                   Create workspace
                 </button>
@@ -580,7 +606,7 @@ export function AuthPage({
                     setInfoMessage("");
                     setMode("login");
                   }}
-                  className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                  className="font-semibold text-[#2563eb] transition-colors hover:text-[#1e40af] hover:underline"
                 >
                   Sign in
                 </button>
@@ -595,7 +621,7 @@ export function AuthPage({
                     setInfoMessage("");
                     setMode("login");
                   }}
-                  className="font-semibold text-[#08695c] transition-colors hover:text-[#05463d] hover:underline"
+                  className="font-semibold text-[#2563eb] transition-colors hover:text-[#1e40af] hover:underline"
                 >
                   Sign in
                 </button>

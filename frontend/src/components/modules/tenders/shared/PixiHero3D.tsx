@@ -3,21 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 
 interface PixiHero3DProps {
-  variant?: "banner" | "panel";
+  variant?: "banner" | "panel" | "hero";
 }
 
-function SvgDomeFallback({ variant }: { variant: "banner" | "panel" }) {
+function SvgDomeFallback({ variant }: { variant: "banner" | "panel" | "hero" }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 260 150"
       style={{
         position: "absolute",
-        right: variant === "banner" ? 20 : -12,
-        bottom: -6,
-        height: variant === "banner" ? 140 : 210,
-        width: variant === "banner" ? 245 : 360,
-        opacity: variant === "banner" ? 0.18 : 0.14,
+        right: variant === "banner" ? 20 : variant === "hero" ? "50%" : -12,
+        transform: variant === "hero" ? "translateX(50%)" : undefined,
+        bottom: variant === "hero" ? 24 : -6,
+        height: variant === "banner" ? 140 : variant === "hero" ? 240 : 210,
+        width: variant === "banner" ? 245 : variant === "hero" ? 380 : 360,
+        opacity: variant === "hero" ? 0.28 : variant === "banner" ? 0.18 : 0.14,
         pointerEvents: "none",
       }}
     >
@@ -89,8 +90,8 @@ export function PixiHero3D({ variant = "banner" }: PixiHero3DProps) {
         const view3d = new pixi3d.View3D({
           autoResize: true,
           environment: {
-            skyColor: 0x19a08d,
-            groundColor: 0x062026,
+            skyColor: 0x3b82f6,
+            groundColor: 0x0f172a,
           },
         });
         app.stage.addChild(view3d);
@@ -103,16 +104,16 @@ export function PixiHero3D({ variant = "banner" }: PixiHero3DProps) {
         const ambient = new pixi3d.AmbientLight();
         view3d.root.addChild(ambient);
 
-        // Central sculpted icosahedron (sized & pulled back to fit cleanly inside banner)
-        const baseZ = variant === "banner" ? -2.8 : -1.8;
+        // Central sculpted icosahedron (sized & pulled back to fit cleanly inside container)
+        const baseZ = variant === "banner" ? -2.8 : variant === "hero" ? -2.2 : -1.8;
         const baseX = variant === "banner" ? 0.9 : 0;
         const core = new pixi3d.Mesh3D({
           geometry: new pixi3d.IcosahedronGeometry({
-            radius: variant === "banner" ? 0.42 : 0.62,
+            radius: variant === "banner" ? 0.42 : variant === "hero" ? 0.68 : 0.62,
             detail: 1,
           }),
           material: new pixi3d.Material3D({
-            baseColor: [0.32, 0.85, 0.74, 0.96],
+            baseColor: [0.38, 0.65, 0.98, 0.96],
             metallic: 0.45,
             roughness: 0.22,
           }),
@@ -203,7 +204,7 @@ export function PixiHero3D({ variant = "banner" }: PixiHero3DProps) {
         top: 0,
         bottom: 0,
         width: variant === "banner" ? "44%" : "100%",
-        opacity: variant === "banner" ? 0.9 : 0.45,
+        opacity: variant === "hero" ? 0.98 : variant === "banner" ? 0.9 : 0.45,
         pointerEvents: "none",
         zIndex: 0,
       }}

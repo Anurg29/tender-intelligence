@@ -1,19 +1,19 @@
 export const uiColors = {
-  navy: "#08242b",
-  teal: "#0a6e62",
-  tealDark: "#065348",
-  mint: "#5ec7b2",
+  navy: "#0f172a",
+  teal: "#2563eb",
+  tealDark: "#1d4ed8",
+  mint: "#60a5fa",
   amber: "#d97706",
   amberBright: "#f59e0b",
   emerald: "#059669",
-  blue: "#0284c7",
-  indigo: "#6366f1",
+  blue: "#2563eb",
+  indigo: "#4f46e5",
   rose: "#e11d48",
   surface: "#ffffff",
-  canvas: "#f4f8f7",
-  border: "#dce7e5",
-  text: "#0b252c",
-  muted: "#5c7076",
+  canvas: "#f8fafc",
+  border: "#e2e8f0",
+  text: "#0f172a",
+  muted: "#64748b",
 } as const;
 
 export type AccentTone = "teal" | "emerald" | "blue" | "amber" | "rose" | "slate";
@@ -23,11 +23,11 @@ export const tonePalette: Record<
   { solid: string; dark: string; softBg: string; border: string; text: string }
 > = {
   teal: {
-    solid: "#0a6e62",
-    dark: "#065348",
-    softBg: "#eef7f5",
-    border: "#99f6e4",
-    text: "#065f46",
+    solid: "#2563eb",
+    dark: "#1d4ed8",
+    softBg: "#eff6ff",
+    border: "#bfdbfe",
+    text: "#1d4ed8",
   },
   emerald: {
     solid: "#059669",
@@ -37,11 +37,11 @@ export const tonePalette: Record<
     text: "#065f46",
   },
   blue: {
-    solid: "#0284c7",
-    dark: "#0369a1",
-    softBg: "#f0f9ff",
-    border: "#bae6fd",
-    text: "#0c4a6e",
+    solid: "#2563eb",
+    dark: "#1d4ed8",
+    softBg: "#eff6ff",
+    border: "#bfdbfe",
+    text: "#1e40af",
   },
   amber: {
     solid: "#d97706",
@@ -73,5 +73,5 @@ export function getCategoryTone(slug: string): AccentTone {
   if (s.includes("it-")) return "blue";
   if (s.includes("housekeeping")) return "emerald";
   if (s.includes("security")) return "rose";
-  return "teal";
+  return "slate";
 }

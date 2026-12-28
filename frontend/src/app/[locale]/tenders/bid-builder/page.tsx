@@ -24,7 +24,7 @@ export default function BidBuilderPage() {
           subtitle="Select a tender first to generate its compliance checklist and export PDF/DOCX."
         />
         <div className="card">
-          <p style={{ margin: "0 0 12px", color: "#5c7076" }}>
+          <p style={{ margin: "0 0 12px", color: "#64748b" }}>
             No tender selected yet. Browse tenders or upload a tender PDF to get started.
           </p>
           <Link href={`${base}/browse`} className="btn btn-primary">

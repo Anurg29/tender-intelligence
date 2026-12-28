@@ -23,6 +23,7 @@ from app.modules.analytics.repository import (
 )
 from app.modules.auth.repository import AuthRepositoryProtocol, SqlAlchemyAuthRepository
 from app.modules.bid_management.repository import BidRepositoryProtocol, SqlAlchemyBidRepository
+from app.modules.boq.repository import BoqRepositoryProtocol, SqlAlchemyBoqRepository
 from app.modules.categories.repository import (
     CategoryRepositoryProtocol,
     SqlAlchemyCategoryRepository,
@@ -121,6 +122,18 @@ def get_scoped_auth_repo(
     if session is None:
         raise RuntimeError("Database session is not initialized.")
     return SqlAlchemyAuthRepository(session)
+
+
+def get_boq_repo(
+    request: Request,
+    session: Session | None = Depends(get_db_session),  # noqa: B008
+) -> BoqRepositoryProtocol:
+    override = getattr(request.app.state, "boq_repo", None)
+    if override is not None:
+        return override  # type: ignore[no-any-return]
+    if session is None:
+        raise RuntimeError("Database session is not initialized.")
+    return SqlAlchemyBoqRepository(session)
 
 
 def get_tender_repo(

@@ -4,9 +4,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
-  BarChart3,
   Bell,
-  FileCheck2,
   FileSearch,
   FileUp,
   Gavel,
@@ -19,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { TendersProvider, useTendersContext } from "@/components/modules/tenders/shared/TendersContext";
+import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { DEFAULT_LOCALE, getMessages, isValidLocale, type Locale } from "@/i18n";
 import { sessionStore } from "@/lib/api/tenders/api-client";
@@ -52,9 +51,9 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
 
   if (!ready || !sessionStore.get()) {
     return (
-      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#4b6369" }}>
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#475569" }}>
         <div style={{ display: "grid", justifyItems: "center", gap: 12 }}>
-          <Spinner color="#0a6e62" scale={1.45} label="Loading workspace..." />
+          <Spinner color="#2563eb" scale={1.45} label="Loading workspace..." />
           <span style={{ fontSize: 14, fontWeight: 600 }}>Loading workspace...</span>
         </div>
       </div>
@@ -70,11 +69,8 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
     { href: base, label: t.nav.dashboard, icon: LayoutDashboard, exact: true },
     { href: `${base}/browse`, label: t.nav.browse, icon: FileSearch },
     { href: `${base}/compare`, label: "Compare", icon: Scale },
-    { href: `${base}/upload`, label: t.nav.upload, icon: FileUp },
     { href: `${base}/ask-ai`, label: t.nav.askAi, icon: Sparkles },
-    { href: `${base}/bid-builder`, label: t.nav.bidBuilder, icon: FileCheck2 },
     { href: `${base}/alerts`, label: t.nav.alerts, icon: Bell, badge: alerts.length || undefined },
-    { href: `${base}/analytics`, label: t.nav.analytics, icon: BarChart3 },
     { href: `${base}/vault`, label: t.nav.vault, icon: Settings },
   ];
 
@@ -134,7 +130,7 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
                 <ShieldCheck size={13} color={vaultStats.isComplete ? "#34d399" : "#fbbf24"} />
                 {vaultStats.isComplete ? t.vaultReady : t.finishVault}
               </span>
-              <span className="mono" style={{ fontSize: 11, color: "#7ec9b8" }}>
+              <span className="mono" style={{ fontSize: 11, color: "#93c5fd" }}>
                 {vaultStats.score}%
               </span>
             </div>
@@ -174,6 +170,11 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
             <Link href={`${base}/alerts`} className="icon-btn" aria-label="Alerts">
               <Bell size={17} />
               {alerts.length > 0 && <span className="dot">{alerts.length}</span>}
+            </Link>
+            <Link href={`${base}/upload`} style={{ textDecoration: "none" }}>
+              <Button variant="primary" size="sm" leftIcon={<FileUp size={14} />}>
+                Upload PDF
+              </Button>
             </Link>
             <Link
               href={`${base}/vault`}

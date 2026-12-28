@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { apiClient } from "@/lib/api/tenders/api-client";
+import { BoqQuotationTab } from "@/components/modules/tenders/bidder/BoqQuotationTab";
 import { formatCategoryLabel, formatInrCompact, formatShortDate } from "@/lib/services/tenders/formatters";
 import type {
   AnalyzeUploadResult,
@@ -40,7 +41,7 @@ interface Props {
   onOpenVault: () => void;
 }
 
-type DetailTab = "overview" | "requirements" | "eligibility" | "documents" | "qa";
+type DetailTab = "overview" | "requirements" | "eligibility" | "documents" | "qa" | "boq";
 
 const SAMPLE_DOC_QUESTIONS = [
   "What is the minimum average annual turnover required?",
@@ -86,7 +87,7 @@ export function TenderDetailView({
   const [ragRes, setRagRes] = useState<RagQueryResponse | null>(null);
   const [banner, setBanner] = useState(
     initialAnalysis?.tender.id === tender.id
-      ? `PDF analyzed (${initialAnalysis.pages_parsed} pages, ${initialAnalysis.chunks_indexed} chunks indexed, ${initialAnalysis.eligibility.overall_score}% match).`
+      ? `PDF analyzed (${initialAnalysis.pages_parsed} pages, ${initialAnalysis.chunks_indexed} clauses read, ${initialAnalysis.eligibility.overall_score}% match).`
       : "",
   );
   const [err, setErr] = useState("");
@@ -167,8 +168,8 @@ export function TenderDetailView({
       setRagRes(null);
       setBanner(
         res.deduplicated
-          ? `Matched existing PDF via SHA-256 (${uploadedDoc.chunk_count} active chunks). Switch to Ask AI Q&A to query it.`
-          : `Uploaded & indexed ${uploadedDoc.filename} (${res.pages_parsed} pages, ${res.chunks_indexed} chunks). Switch to Ask AI Q&A to query it.`,
+          ? `This PDF was already uploaded (${uploadedDoc.chunk_count} readable clauses). Switch to Ask AI Q&A to query it.`
+          : `Uploaded & ready: ${uploadedDoc.filename} (${res.pages_parsed} pages, ${res.chunks_indexed} clauses). Switch to Ask AI Q&A to query it.`,
       );
     } catch (e) {
       setErr(e instanceof Error ? e.message : "PDF upload failed");
@@ -251,7 +252,7 @@ export function TenderDetailView({
       });
       setRagRes(res);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "RAG query failed");
+      setErr(e instanceof Error ? e.message : "Could not answer your question right now.");
     } finally {
       setAsking(false);
     }
@@ -290,7 +291,7 @@ export function TenderDetailView({
             <span className="pill pill-emerald">{tender.status.toUpperCase()}</span>
             {tender.is_msme_exempt && <span className="pill pill-amber">MSME EMD Exempt</span>}
           </div>
-          <h1 style={{ margin: "0 0 6px", fontSize: 22, color: "#08242b" }}>{tender.title}</h1>
+          <h1 style={{ margin: "0 0 6px", fontSize: 22, color: "#0f172a" }}>{tender.title}</h1>
           <div style={{ fontSize: 13, color: "#64748b" }}>
             {tender.issuing_authority || tender.portal_slug} | Ref:{" "}
             <span className="mono">{tender.reference_number}</span>
@@ -332,6 +333,7 @@ export function TenderDetailView({
               ["eligibility", "Eligibility Check"],
               ["documents", `Documents (${docs.length})`],
               ["qa", "Ask AI Q&A"],
+              ["boq", "BOQ & Quotation"],
             ] as Array<[DetailTab, string]>
           ).map(([id, label]) => (
             <button
@@ -377,8 +379,8 @@ export function TenderDetailView({
                 <h3 style={{ margin: "0 0 10px" }}>Next Action Workflow</h3>
                 <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, display: "grid", gap: 8 }}>
                   <li>
-                    Upload the tender RFP PDF under <strong>Documents</strong> (stored in Object
-                    Storage &amp; indexed to <span className="mono">pgvector</span>).
+                    Upload the tender RFP PDF under <strong>Documents</strong> (securely saved and
+                    prepared for instant Q&amp;A).
                   </li>
                   <li>
                     Run <strong>Eligibility Check</strong> against your MSME or Enterprise Vault.
@@ -391,10 +393,10 @@ export function TenderDetailView({
               </div>
 
               {aiBrief && (
-                <div className="card" style={{ background: "#eef6f4", borderColor: "#b5ddd4" }}>
+                <div className="card" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                    <Sparkles size={15} color="#08695c" />
-                    <strong style={{ fontSize: 14, color: "#08695c" }}>
+                    <Sparkles size={15} color="#2563eb" />
+                    <strong style={{ fontSize: 14, color: "#2563eb" }}>
                       AI Document Brief ({aiBrief.provider_used || "grounded"})
                     </strong>
                   </div>
@@ -493,7 +495,7 @@ export function TenderDetailView({
 
             {requirements.length > 0 && (
               <div className="card" style={{ background: "#f8fafc", display: "grid", gap: 10 }}>
-                <strong style={{ fontSize: 15, color: "#08242b" }}>
+                <strong style={{ fontSize: 15, color: "#0f172a" }}>
                   Extracted PDF Clause Requirements &amp; Risk Signals ({requirements.length})
                 </strong>
                 <div style={{ display: "grid", gap: 8 }}>
@@ -750,14 +752,13 @@ export function TenderDetailView({
                 background: "#f8fafc",
               }}
             >
-              <FileUp size={28} color="#08695c" />
+              <FileUp size={28} color="#2563eb" />
               <h3 style={{ margin: "8px 0 4px" }}>
-                Upload Tender PDF (Supports 10k-page RFP Batched Indexing)
+                Upload Tender PDF (Supports Large RFP Documents)
               </h3>
               <p style={{ margin: "0 0 14px", fontSize: 13, color: "#64748b" }}>
-                Uploads via <span className="mono">/documents/analyze-upload</span> (no tender UUID
-                required), indexes pages into <span className="mono">pgvector</span>, and connects
-                directly to <strong>Ask AI Q&amp;A</strong>.
+                Securely uploads your tender notice, reads every page for eligibility rules, and
+                connects directly to <strong>Ask AI Q&amp;A</strong>.
               </p>
               <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
                 <label className="btn btn-primary" style={{ opacity: uploading ? 0.7 : 1 }}>
@@ -805,10 +806,10 @@ export function TenderDetailView({
                 >
                   <div>
                     <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <FileText size={16} color="#08695c" /> {doc.filename}
+                      <FileText size={16} color="#2563eb" /> {doc.filename}
                     </strong>
-                    <div className="mono" style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
-                      {doc.storage_path} · {doc.chunk_count} indexed chunks
+                    <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
+                      {doc.chunk_count} readable clauses
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -895,7 +896,7 @@ export function TenderDetailView({
                     .filter((d) => d.current_version_id)
                     .map((d) => (
                       <option key={d.id} value={d.current_version_id ?? ""}>
-                        {d.filename} ({d.chunk_count} chunks)
+                        {d.filename} ({d.chunk_count} clauses)
                       </option>
                     ))}
                 </select>
@@ -937,7 +938,7 @@ export function TenderDetailView({
 
             {ragRes && (
               <div style={{ display: "grid", gap: 12 }}>
-                <div className="card" style={{ background: "#eef6f4", borderColor: "#b5ddd4" }}>
+                <div className="card" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
                   <div
                     style={{
                       display: "flex",
@@ -949,7 +950,7 @@ export function TenderDetailView({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <BookOpenCheck size={17} color="#0a6e62" />
+                      <BookOpenCheck size={17} color="#2563eb" />
                       <strong>Grounded Answer</strong>
                     </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -974,13 +975,13 @@ export function TenderDetailView({
                         background: "rgba(255,255,255,0.78)",
                         borderRadius: 10,
                         padding: 12,
-                        border: "1px solid #b5ddd4",
+                        border: "1px solid #bfdbfe",
                       }}
                     >
                       <strong
                         style={{
                           fontSize: 12,
-                          color: "#08695c",
+                          color: "#2563eb",
                           display: "block",
                           marginBottom: 6,
                         }}
@@ -1025,7 +1026,7 @@ export function TenderDetailView({
                     <strong
                       style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}
                     >
-                      <Scale size={16} color="#08695c" /> Applicable Procurement Rules
+                      <Scale size={16} color="#2563eb" /> Applicable Procurement Rules
                     </strong>
                     <div style={{ display: "grid", gap: 8 }}>
                       {ragRes.compliance_rules.map((rule) => (
@@ -1089,7 +1090,7 @@ export function TenderDetailView({
 
                 {ragRes.citations.map((c, idx) => (
                   <div key={idx} className="card" style={{ padding: 14, background: "#f8fafc" }}>
-                    <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#08695c" }}>
+                    <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#2563eb" }}>
                       Source: Page {c.page_number}
                       {c.section_path ? ` · ${c.section_path}` : ""} · score {c.score.toFixed(3)}
                     </div>
@@ -1099,6 +1100,10 @@ export function TenderDetailView({
               </div>
             )}
           </div>
+        )}
+
+        {tab === "boq" && (
+          <BoqQuotationTab tenderId={tender.id} tenderRef={tender.reference_number} />
         )}
       </div>
     </div>

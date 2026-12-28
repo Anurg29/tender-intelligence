@@ -79,8 +79,8 @@ function Pagination({ className = "", children, ...props }: React.ComponentProps
             height: indicator.height,
             transform: `translate3d(${indicator.x}px, 0, 0)`,
             borderRadius: 10,
-            border: "1px solid #0a6e62",
-            background: "#e6f4f0",
+            border: "1px solid #2563eb",
+            background: "#eff6ff",
             boxShadow: "0 2px 8px rgba(10, 110, 98, 0.16)",
             pointerEvents: "none",
             zIndex: 1,
@@ -122,8 +122,8 @@ function PaginationLink({
 }: PaginationLinkProps) {
   const sizeCls = size === "default" ? "px-3 h-9" : "w-9 h-9";
   const activeCls = isActive
-    ? "text-[#08695c] font-bold"
-    : "text-[#334e54] hover:bg-[#edf5f3]";
+    ? "text-[#2563eb] font-bold"
+    : "text-[#334155] hover:bg-[#f1f5f9]";
   return (
     <a
       aria-current={isActive ? "page" : undefined}
@@ -168,7 +168,7 @@ function PaginationEllipsis({ className = "", ...props }: React.ComponentProps<"
     <span
       aria-hidden
       data-slot="pagination-ellipsis"
-      className={`flex h-9 w-9 items-center justify-center text-[#5c7076] ${className}`}
+      className={`flex h-9 w-9 items-center justify-center text-[#64748b] ${className}`}
       {...props}
     >
       <MoreHorizontal size={16} />
