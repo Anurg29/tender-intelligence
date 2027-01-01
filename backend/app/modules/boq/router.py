@@ -1,6 +1,7 @@
 """BOQ Upload, Extraction Review, Immutable Corrections, Quotation & Export API."""
 
 import hashlib
+import logging
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -32,6 +33,7 @@ from app.modules.organizations.repository import OrganizationRepositoryProtocol
 from app.modules.tenders.repository import TenderRepositoryProtocol
 from app.shared.storage.object_store import ObjectStorageProtocol, build_pdf_object_key
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/boq", tags=["boq"])
 
 _ALLOWED_SUFFIXES = {".xlsx", ".xls", ".pdf"}
@@ -52,8 +54,7 @@ async def upload_boq_document(
     storage: ObjectStorageProtocol = Depends(get_object_storage),  # noqa: B008
 ) -> BoqUploadOut:
     """Upload and parse an XLSX, XLS, or PDF BOQ into immutable boq_items."""
-    tender = tender_repo.get_tender(auth.organization_id, tender_id)
-    if tender is None:
+    if tender_repo.get_tender_with_portal(auth.organization_id, tender_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
 
     filename = Path(file.filename or "boq.xlsx").name
@@ -96,11 +97,18 @@ async def upload_boq_document(
             filename=filename,
         )
         content_type = file.content_type or "application/octet-stream"
-        storage_path = storage.store_file(
-            object_key=object_key,
-            file_path=tmp_path,
-            content_type=content_type,
-        )
+        try:
+            storage_path = storage.store_file(
+                object_key=object_key,
+                file_path=tmp_path,
+                content_type=content_type,
+            )
+        except Exception as exc:
+            logger.exception("BOQ storage upload failed for %s: %s", object_key, exc)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"BOQ storage upload failed: {exc}",
+            ) from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -170,7 +178,7 @@ def create_quotation(
     tender_repo: TenderRepositoryProtocol = Depends(get_tender_repo),  # noqa: B008
     boq_repo: BoqRepositoryProtocol = Depends(get_boq_repo),  # noqa: B008
 ) -> QuotationOut:
-    if tender_repo.get_tender(auth.organization_id, tender_id) is None:
+    if tender_repo.get_tender_with_portal(auth.organization_id, tender_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found.")
     return boq_repo.create_quotation(
         organization_id=auth.organization_id,
@@ -250,10 +258,11 @@ def export_quotation(
     q = boq_repo.get_quotation(auth.organization_id, quotation_id)
     if q is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quotation not found.")
-    tender = tender_repo.get_tender(auth.organization_id, q.tender_id)
+    tender_result = tender_repo.get_tender_with_portal(auth.organization_id, q.tender_id)
     org = org_repo.get_organization(auth.organization_id)
-    if tender is None or org is None:
+    if tender_result is None or org is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender or org missing.")
+    tender, _portal = tender_result
 
     safe_ref = tender.reference_number.replace("/", "_")
     if format == "xlsx":

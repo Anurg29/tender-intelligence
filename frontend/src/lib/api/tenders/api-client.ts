@@ -143,7 +143,7 @@ async function parseError(res: Response): Promise<string> {
   return `Request failed (${res.status})`;
 }
 
-async function rawFetch(
+export async function rawFetch(
   path: string,
   init: RequestInit = {},
   allowRefresh = true,
@@ -205,7 +205,7 @@ async function rawFetch(
   return res;
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init: RequestInit = {},
   timeoutMs?: number,

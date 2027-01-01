@@ -90,11 +90,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.exception_handler(Exception)
-    async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         logger.exception("Unhandled API exception: %s", exc)
+        headers: dict[str, str] = {}
+        origin = request.headers.get("origin")
+        if origin and origin in resolved_settings.cors_origins_list:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+            headers["Vary"] = "Origin"
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error.", "trace_id": trace_id_var.get()},
+            headers=headers,
         )
 
     app.include_router(api_v1_router)
