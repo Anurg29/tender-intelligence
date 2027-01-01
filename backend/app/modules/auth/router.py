@@ -438,6 +438,17 @@ def refresh_access_token(
     )
 
 
+@router.post("/logout")
+def logout_user(
+    payload: RefreshTokenRequest,
+    auth_repo: AuthRepositoryProtocol = Depends(get_auth_repo),  # noqa: B008
+) -> dict[str, str]:
+    """Revoke the provided refresh token server-side."""
+    if payload.refresh_token:
+        auth_repo.revoke_refresh_token(token_hash=hash_refresh_token(payload.refresh_token))
+    return {"status": "ok"}
+
+
 @router.get("/me", response_model=UserOut)
 def get_current_user(
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008

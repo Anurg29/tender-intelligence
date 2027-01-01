@@ -124,11 +124,7 @@ export function AuthPage({
           setInfoMessage(resp.message);
           return;
         }
-        const sess: StoredSession = {
-          access_token: resp.access_token,
-          refresh_token: resp.refresh_token,
-          user: resp.user,
-        };
+        const sess: StoredSession = { user: resp.user };
         sessionStore.set(sess);
         onSuccess(sess);
       } else {
@@ -138,11 +134,7 @@ export function AuthPage({
           full_name: fullName.trim(),
           organization_name: orgName.trim(),
         });
-        const sess: StoredSession = {
-          access_token: resp.access_token,
-          refresh_token: resp.refresh_token,
-          user: resp.user,
-        };
+        const sess: StoredSession = { user: resp.user };
         sessionStore.set(sess);
         onSuccess(sess);
       }
@@ -163,11 +155,7 @@ export function AuthPage({
         otpChallenge.challenge_id,
         otpCode.trim(),
       );
-      const sess: StoredSession = {
-        access_token: resp.access_token,
-        refresh_token: resp.refresh_token,
-        user: resp.user,
-      };
+      const sess: StoredSession = { user: resp.user };
       sessionStore.set(sess);
       onSuccess(sess);
     } catch (err) {

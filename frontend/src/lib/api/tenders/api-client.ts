@@ -24,15 +24,12 @@ import type {
 } from "@/types/tenders/api";
 
 const STORAGE_KEY = "tender_intel.session";
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "https://tender-intelligence-api-79n3.onrender.com/api/v1"
-).replace(/\/+$/, "");
+const API_BASE_URL = "/api/backend";
 
 export interface StoredSession {
-  access_token: string;
-  refresh_token: string;
   user: User;
+  access_token?: string;
+  refresh_token?: string;
 }
 
 export const sessionStore = {
@@ -40,14 +37,17 @@ export const sessionStore = {
     if (typeof window === "undefined") return null;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as StoredSession) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as StoredSession;
+      return parsed?.user ? { user: parsed.user } : null;
     } catch {
       return null;
     }
   },
   set(data: StoredSession): void {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    // Never persist JWTs or refresh tokens in localStorage; the BFF proxy keeps them in HttpOnly cookies.
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ user: data.user }));
   },
   clear(): void {
     if (typeof window === "undefined") return;
@@ -146,7 +146,7 @@ async function parseError(res: Response): Promise<string> {
 export async function rawFetch(
   path: string,
   init: RequestInit = {},
-  allowRefresh = true,
+  _allowRefresh = true,
   timeoutMs = 60_000,
 ): Promise<Response> {
   const current = sessionStore.get();
@@ -154,10 +154,7 @@ export async function rawFetch(
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const skipAuth = AUTH_NO_REFRESH_PATHS.has(path);
-  if (current?.access_token && !skipAuth) {
-    headers.set("Authorization", `Bearer ${current.access_token}`);
-  }
+  const skipAuth = AUTH_NO_REFRESH_PATHS.has(path) || path === "/auth/logout";
 
   const controller = new AbortController();
   const callerSignal = init.signal;
@@ -176,6 +173,7 @@ export async function rawFetch(
     res = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       headers,
+      credentials: "same-origin",
       signal: controller.signal,
     });
   } catch (err) {
@@ -186,7 +184,7 @@ export async function rawFetch(
       );
     }
     throw new ApiError(
-      "Could not reach the API server. Please verify the deployed backend is running and allows this origin (CORS).",
+      "Could not reach the API server. Please verify the deployed backend is running.",
       0,
     );
   } finally {
@@ -194,12 +192,8 @@ export async function rawFetch(
     if (callerSignal) callerSignal.removeEventListener("abort", onAbort);
   }
 
-  if (res.status === 401 && allowRefresh && !skipAuth && current?.refresh_token) {
-    const refreshed = await refreshSession(current.refresh_token);
-    if (refreshed) {
-      return rawFetch(path, init, false, timeoutMs);
-    }
-  } else if (res.status === 401 && !skipAuth && current?.access_token) {
+  // Automatic token refresh is handled server-side inside /api/backend using HttpOnly cookies.
+  if (res.status === 401 && !skipAuth && current?.user) {
     notifySessionExpired();
   }
   return res;
@@ -446,4 +440,11 @@ export const apiClient = {
   syncWebsiteNow: (websiteId: string) =>
     request<WebsiteSyncResult>(`/websites/${websiteId}/sync`, { method: "POST" }),
   listAlerts: () => request<{ items: AlertItem[]; total: number }>("/alerts"),
+  logout: async (): Promise<void> => {
+    try {
+      await rawFetch("/auth/logout", { method: "POST" }, false);
+    } finally {
+      sessionStore.clear();
+    }
+  },
 };

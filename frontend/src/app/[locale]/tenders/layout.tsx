@@ -20,7 +20,7 @@ import { TendersProvider, useTendersContext } from "@/components/modules/tenders
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { DEFAULT_LOCALE, getMessages, isValidLocale, type Locale } from "@/i18n";
-import { sessionStore } from "@/lib/api/tenders/api-client";
+import { apiClient, sessionStore } from "@/lib/api/tenders/api-client";
 import { formatTierLabel } from "@/lib/services/tenders/formatters";
 import { computeVaultCompleteness } from "@/lib/services/tenders/vault-score";
 
@@ -75,8 +75,9 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
   ];
 
   function handleLogout() {
-    sessionStore.clear();
-    router.replace(`/${locale}/login`);
+    void apiClient.logout().finally(() => {
+      router.replace(`/${locale}/login`);
+    });
   }
 
   return (

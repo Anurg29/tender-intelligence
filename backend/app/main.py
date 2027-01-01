@@ -75,6 +75,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             response: Response = await call_next(request)  # type: ignore[operator]
             response.headers["X-Trace-Id"] = trace_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            if resolved_settings.app_env.lower() not in ("development", "test"):
+                response.headers["Strict-Transport-Security"] = (
+                    "max-age=63072000; includeSubDomains"
+                )
             return response
         finally:
             trace_id_var.reset(token)

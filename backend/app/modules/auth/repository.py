@@ -58,6 +58,8 @@ class AuthRepositoryProtocol(Protocol):
         self, *, token_hash: str, replacement_hash: str, replacement_expires_at: datetime
     ) -> UserRecord | None: ...
 
+    def revoke_refresh_token(self, *, token_hash: str) -> None: ...
+
     def create_password_reset_token(
         self, *, email: str, token_hash: str, expires_at: datetime
     ) -> UserRecord | None: ...
@@ -287,6 +289,14 @@ class SqlAlchemyAuthRepository:
         )
         self._session.flush()
         return _orm_to_user(user)
+
+    def revoke_refresh_token(self, *, token_hash: str) -> None:
+        row = self._session.scalars(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+        ).first()
+        if row is not None and row.revoked_at is None:
+            row.revoked_at = datetime.now(UTC)
+            self._session.flush()
 
     def create_password_reset_token(
         self, *, email: str, token_hash: str, expires_at: datetime

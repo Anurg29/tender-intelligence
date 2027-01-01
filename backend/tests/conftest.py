@@ -171,6 +171,11 @@ class InMemoryAuthRepository:
         self.refresh_tokens[replacement_hash] = (user.id, replacement_expires_at, False)
         return user
 
+    def revoke_refresh_token(self, *, token_hash: str) -> None:
+        stored = self.refresh_tokens.get(token_hash)
+        if stored is not None and not stored[2]:
+            self.refresh_tokens[token_hash] = (stored[0], stored[1], True)
+
     def create_password_reset_token(
         self, *, email: str, token_hash: str, expires_at: datetime
     ) -> UserRecord | None:
