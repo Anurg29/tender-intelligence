@@ -1,0 +1,20 @@
+export const queryKeys = {
+  me: ["auth", "me"] as const,
+  org: ["org", "profile"] as const,
+  categories: ["categories"] as const,
+  summary: ["tenders", "summary"] as const,
+  tenders: (limit = 50) => ["tenders", "list", { limit }] as const,
+  tenderDocs: (tenderId: string) => ["tenders", "docs", tenderId] as const,
+  tenderEligibility: (tenderId: string) => ["tenders", "eligibility", tenderId] as const,
+  tenderBid: (tenderId: string) => ["tenders", "bid", tenderId] as const,
+  tenderRequirements: (tenderId: string) => ["tenders", "requirements", tenderId] as const,
+  suggestions: ["tenders", "suggestions"] as const,
+  websites: ["websites"] as const,
+  alerts: ["alerts"] as const,
+  boq: {
+    all: (tenderId: string) => ["boq", tenderId] as const,
+    documents: (tenderId: string) => ["boq", tenderId, "documents"] as const,
+    items: (tenderId: string) => ["boq", tenderId, "items"] as const,
+    quotations: (tenderId: string) => ["boq", tenderId, "quotations"] as const,
+  },
+};

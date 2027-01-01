@@ -3,7 +3,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.api.v1.deps import (
     get_document_repo,
@@ -247,11 +247,39 @@ def sync_live_portals(
 
 @router.get("/summary", response_model=TenderSummaryOut)
 def get_tenders_summary(
+    request: Request,
     auth: AuthContext = Depends(get_auth_context),  # noqa: B008
     reporting_repo: ReportingRepositoryProtocol = Depends(get_reporting_repo),  # noqa: B008
-) -> TenderSummaryOut:
-    """Return optimized SQL reporting summary across categories, portals, and MSMEs."""
-    return reporting_repo.get_tender_summary(auth.organization_id)
+) -> Response:
+    """Return SQL reporting summary with org-scoped L2/L3 cache and ETag."""
+    from fastapi.responses import JSONResponse
+
+    from app.shared.cache import etag_matches, get_cache_from_request, make_etag
+
+    cache_key = f"tenders:summary:{auth.organization_id}"
+    cache = get_cache_from_request(request)
+    payload: dict[str, object] | None = None
+    tier = "MISS"
+    if cache is not None:
+        cached, tier = cache.get(cache_key)
+        if isinstance(cached, dict):
+            payload = cached
+
+    if payload is None:
+        summary = reporting_repo.get_tender_summary(auth.organization_id)
+        payload = summary.model_dump(mode="json") if hasattr(summary, "model_dump") else dict(summary)
+        if cache is not None:
+            cache.set(cache_key, payload, l2_ttl=30, l3_ttl=120)
+
+    etag = make_etag(payload)
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "private, max-age=30, stale-while-revalidate=60",
+        "X-Cache-Tier": tier,
+    }
+    if etag_matches(request, etag):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return JSONResponse(content=payload, headers=headers)
 
 
 @router.get("/suggestions", response_model=TenderSuggestionsListOut)

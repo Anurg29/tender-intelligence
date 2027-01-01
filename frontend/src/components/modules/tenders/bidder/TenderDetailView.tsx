@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -18,6 +19,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { apiClient } from "@/lib/api/tenders/api-client";
+import { queryKeys } from "@/lib/api/tenders/query-keys";
 import { BoqQuotationTab } from "@/components/modules/tenders/bidder/BoqQuotationTab";
 import { formatCategoryLabel, formatInrCompact, formatShortDate } from "@/lib/services/tenders/formatters";
 import type {
@@ -57,6 +59,7 @@ export function TenderDetailView({
   onBack,
   onOpenVault,
 }: Props) {
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState<DetailTab>((initialTab as DetailTab) || "overview");
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [eligibility, setEligibility] = useState<TenderEligibility | null>(
@@ -92,11 +95,37 @@ export function TenderDetailView({
   );
   const [err, setErr] = useState("");
 
+  const docsQuery = useQuery({
+    queryKey: queryKeys.tenderDocs(tender.id),
+    queryFn: () => apiClient.listDocuments(tender.id),
+    staleTime: 30_000,
+  });
+  const eligibilityQuery = useQuery({
+    queryKey: queryKeys.tenderEligibility(tender.id),
+    queryFn: () => apiClient.getEligibility(tender.id),
+    staleTime: 30_000,
+  });
+  const bidQuery = useQuery({
+    queryKey: queryKeys.tenderBid(tender.id),
+    queryFn: () => apiClient.getBid(tender.id),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const requirementsQuery = useQuery({
+    queryKey: queryKeys.tenderRequirements(tender.id),
+    queryFn: () => apiClient.getTenderRequirements(tender.id),
+    staleTime: 30_000,
+  });
+
   const loadDocuments = useCallback(async () => {
     setLoadingDocs(true);
     setDocsError("");
     try {
-      const list = await apiClient.listDocuments(tender.id);
+      const list = await queryClient.fetchQuery({
+        queryKey: queryKeys.tenderDocs(tender.id),
+        queryFn: () => apiClient.listDocuments(tender.id),
+        staleTime: 0,
+      });
       setDocs((prev) => {
         const uploadedHere = prev.filter((d) => d.tender_id !== tender.id);
         const listIds = new Set(list.map((d) => d.id));
@@ -107,7 +136,46 @@ export function TenderDetailView({
     } finally {
       setLoadingDocs(false);
     }
-  }, [tender.id]);
+  }, [queryClient, tender.id]);
+
+  useEffect(() => {
+    if (docsQuery.data) {
+      setDocs((prev) => {
+        const uploadedHere = prev.filter((d) => d.tender_id !== tender.id);
+        const listIds = new Set(docsQuery.data.map((d) => d.id));
+        return [...uploadedHere.filter((d) => !listIds.has(d.id)), ...docsQuery.data];
+      });
+    }
+    if (docsQuery.error) {
+      setDocsError(
+        docsQuery.error instanceof Error
+          ? docsQuery.error.message
+          : "Failed to load attached documents",
+      );
+    }
+    setLoadingDocs(docsQuery.isLoading);
+  }, [docsQuery.data, docsQuery.error, docsQuery.isLoading, tender.id]);
+
+  useEffect(() => {
+    if (eligibilityQuery.data) setEligibility(eligibilityQuery.data);
+  }, [eligibilityQuery.data]);
+
+  useEffect(() => {
+    if (bidQuery.data) {
+      setPacket(bidQuery.data);
+    } else if (bidQuery.isError) {
+      setPacket(initialAnalysis?.tender.id === tender.id ? initialAnalysis.bid_packet : null);
+    }
+  }, [bidQuery.data, bidQuery.isError, initialAnalysis, tender.id]);
+
+  useEffect(() => {
+    if (
+      requirementsQuery.data &&
+      (requirementsQuery.data.items.length > 0 || initialAnalysis?.tender.id !== tender.id)
+    ) {
+      setRequirements(requirementsQuery.data.items);
+    }
+  }, [requirementsQuery.data, initialAnalysis, tender.id]);
 
   useEffect(() => {
     setErr("");
@@ -120,28 +188,7 @@ export function TenderDetailView({
       setBanner("");
       setAiBrief(null);
     }
-    void loadDocuments();
-    void Promise.allSettled([
-      apiClient.getEligibility(tender.id),
-      apiClient.getBid(tender.id),
-      apiClient.getTenderRequirements(tender.id),
-    ]).then(([elRes, bidRes, reqRes]) => {
-      if (elRes.status === "fulfilled") {
-        setEligibility(elRes.value);
-      }
-      if (bidRes.status === "fulfilled") {
-        setPacket(bidRes.value);
-      } else {
-        setPacket(initialAnalysis?.tender.id === tender.id ? initialAnalysis.bid_packet : null);
-      }
-      if (
-        reqRes.status === "fulfilled" &&
-        (reqRes.value.items.length > 0 || initialAnalysis?.tender.id !== tender.id)
-      ) {
-        setRequirements(reqRes.value.items);
-      }
-    });
-  }, [tender.id, initialAnalysis, loadDocuments]);
+  }, [tender.id, initialAnalysis]);
 
   async function handlePdfUpload(file: File | null) {
     if (!file) return;

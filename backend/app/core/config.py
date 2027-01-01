@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = Field(default="")
     supabase_storage_bucket: str = Field(default="tender-documents")
     local_storage_dir: str = Field(default=".local_storage")
+    upstash_redis_rest_url: str = Field(default="")
+    upstash_redis_rest_token: str = Field(default="")
     max_pdf_upload_bytes: int = Field(default=524_288_000, ge=1024)
     max_pdf_pages: int = Field(default=1000, ge=1, le=20000)
     pdf_index_batch_size: int = Field(default=64, ge=8, le=512)

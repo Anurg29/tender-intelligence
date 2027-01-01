@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button, StatusItem } from "@/components/ui";
 import { boqClient } from "@/lib/api/tenders/boq-client";
+import { queryKeys } from "@/lib/api/tenders/query-keys";
 import type {
   AdjustmentType,
   BoqDocument,
@@ -56,10 +58,8 @@ export function BoqQuotationTab({
   tenderId: string;
   tenderRef: string;
 }) {
+  const queryClient = useQueryClient();
   const [screen, setScreen] = useState<SubScreen>("upload");
-  const [docs, setDocs] = useState<BoqDocument[]>([]);
-  const [items, setItems] = useState<BoqItem[]>([]);
-  const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [activeQuotation, setActiveQuotation] = useState<Quotation | null>(null);
   const [draftItems, setDraftItems] = useState<Record<string, QuotationItem>>({});
   const [adjustments, setAdjustments] = useState<QuotationAdjustment[]>([]);
@@ -95,27 +95,60 @@ export function BoqQuotationTab({
     setSeparateCover(q.separate_cover_required);
   }, []);
 
-  const refresh = useCallback(async () => {
-    try {
-      const [dList, iList, qList] = await Promise.all([
-        boqClient.listDocuments(tenderId),
-        boqClient.listItems(tenderId),
-        boqClient.listQuotations(tenderId),
-      ]);
-      setDocs(dList);
-      setItems(iList);
-      setQuotations(qList);
-      if (qList.length > 0 && !activeQuotation) {
-        syncQuotationState(qList[0]);
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load BOQ data.");
-    }
-  }, [tenderId, activeQuotation, syncQuotationState]);
+  const docsQuery = useQuery({
+    queryKey: queryKeys.boq.documents(tenderId),
+    queryFn: () => boqClient.listDocuments(tenderId),
+  });
+  const itemsQuery = useQuery({
+    queryKey: queryKeys.boq.items(tenderId),
+    queryFn: () => boqClient.listItems(tenderId),
+  });
+  const quotationsQuery = useQuery({
+    queryKey: queryKeys.boq.quotations(tenderId),
+    queryFn: () => boqClient.listQuotations(tenderId),
+  });
+
+  const docs = docsQuery.data ?? [];
+  const items = itemsQuery.data ?? [];
+  const quotations = quotationsQuery.data ?? [];
+
+  const setDocs = useCallback(
+    (updater: (prev: BoqDocument[]) => BoqDocument[]) => {
+      queryClient.setQueryData<BoqDocument[]>(queryKeys.boq.documents(tenderId), (prev) =>
+        updater(prev ?? []),
+      );
+    },
+    [queryClient, tenderId],
+  );
+  const setItems = useCallback(
+    (next: BoqItem[] | ((prev: BoqItem[]) => BoqItem[])) => {
+      queryClient.setQueryData<BoqItem[]>(queryKeys.boq.items(tenderId), (prev) =>
+        typeof next === "function" ? next(prev ?? []) : next,
+      );
+    },
+    [queryClient, tenderId],
+  );
+  const setQuotations = useCallback(
+    (updater: (prev: Quotation[]) => Quotation[]) => {
+      queryClient.setQueryData<Quotation[]>(queryKeys.boq.quotations(tenderId), (prev) =>
+        updater(prev ?? []),
+      );
+    },
+    [queryClient, tenderId],
+  );
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (quotations.length > 0 && !activeQuotation) {
+      syncQuotationState(quotations[0]);
+    }
+  }, [quotations, activeQuotation, syncQuotationState]);
+
+  useEffect(() => {
+    const qErr = docsQuery.error || itemsQuery.error || quotationsQuery.error;
+    if (qErr) {
+      setError(qErr instanceof Error ? qErr.message : "Could not load BOQ data.");
+    }
+  }, [docsQuery.error, itemsQuery.error, quotationsQuery.error]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();

@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, trace_id_var
 from app.infrastructure.ai.embeddings import EmbeddingError
 from app.modules.websites.connectors.base import SafeHttpClient
+from app.shared.cache import TieredCache
 from app.shared.database.base import create_db_engine, create_session_factory
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
+    app.state.cache = TieredCache(
+        l2_max_entries=512,
+        redis_rest_url=resolved_settings.upstash_redis_rest_url,
+        redis_rest_token=resolved_settings.upstash_redis_rest_token,
+    )
 
     app.add_middleware(
         CORSMiddleware,
@@ -65,7 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Retry-After", "X-Trace-Id"],
+        expose_headers=["Retry-After", "X-Trace-Id", "ETag", "X-Cache-Tier"],
     )
 
     @app.middleware("http")

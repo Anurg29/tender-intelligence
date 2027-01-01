@@ -20,6 +20,7 @@ import { TendersProvider, useTendersContext } from "@/components/modules/tenders
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { DEFAULT_LOCALE, getMessages, isValidLocale, type Locale } from "@/i18n";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiClient, sessionStore } from "@/lib/api/tenders/api-client";
 import { formatTierLabel } from "@/lib/services/tenders/formatters";
 import { computeVaultCompleteness } from "@/lib/services/tenders/vault-score";
@@ -62,6 +63,7 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
 
   const base = `/${locale}/tenders`;
   const vaultStats = computeVaultCompleteness(org);
+  const queryClient = useQueryClient();
   const altLocale: Locale = locale === "en" ? "mr" : "en";
   const altPath = pathname?.replace(/^\/(en|mr)/, `/${altLocale}`) || `/${altLocale}/tenders`;
 
@@ -76,6 +78,7 @@ function TendersShell({ locale, children }: { locale: Locale; children: ReactNod
 
   function handleLogout() {
     void apiClient.logout().finally(() => {
+      queryClient.clear();
       router.replace(`/${locale}/login`);
     });
   }
