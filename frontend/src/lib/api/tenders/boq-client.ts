@@ -1,4 +1,4 @@
-import { sessionStore } from "@/lib/api/tenders/api-client";
+import { rawFetch, request } from "@/lib/api/tenders/api-client";
 import type {
   ApprovalDecision,
   BoqDocument,
@@ -8,56 +8,23 @@ import type {
   RoundingMode,
 } from "@/types/tenders/boq";
 
-const API_BASE =
-  (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/+$/, "");
-
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const sess = sessionStore.get();
-  return {
-    ...(sess?.access_token ? { Authorization: `Bearer ${sess.access_token}` } : {}),
-    ...(extra ?? {}),
-  };
-}
-
-async function parseResponse<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { detail?: string };
-      if (data.detail) msg = data.detail;
-    } catch {
-      // ignore non-JSON errors
-    }
-    throw new Error(msg);
-  }
-  return (await res.json()) as T;
-}
-
 export const boqClient = {
   async uploadBoq(tenderId: string, file: File): Promise<{ document: BoqDocument; items: BoqItem[] }> {
     const fd = new FormData();
     fd.append("file", file);
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/upload`, {
+    return request(`/boq/tenders/${tenderId}/upload`, {
       method: "POST",
-      headers: authHeaders(),
       body: fd,
     });
-    return parseResponse(res);
   },
 
   async listDocuments(tenderId: string): Promise<BoqDocument[]> {
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/documents`, {
-      headers: authHeaders(),
-    });
-    return parseResponse(res);
+    return request(`/boq/tenders/${tenderId}/documents`);
   },
 
   async listItems(tenderId: string, boqDocumentId?: string): Promise<BoqItem[]> {
     const qs = boqDocumentId ? `?boq_document_id=${encodeURIComponent(boqDocumentId)}` : "";
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/items${qs}`, {
-      headers: authHeaders(),
-    });
-    return parseResponse(res);
+    return request(`/boq/tenders/${tenderId}/items${qs}`);
   },
 
   async addItemRevision(
@@ -73,19 +40,14 @@ export const boqClient = {
       reason?: string | null;
     },
   ): Promise<BoqItem> {
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/items/${boqItemId}/revisions`, {
+    return request(`/boq/tenders/${tenderId}/items/${boqItemId}/revisions`, {
       method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     });
-    return parseResponse(res);
   },
 
   async listQuotations(tenderId: string): Promise<Quotation[]> {
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/quotations`, {
-      headers: authHeaders(),
-    });
-    return parseResponse(res);
+    return request(`/boq/tenders/${tenderId}/quotations`);
   },
 
   async createQuotation(
@@ -99,12 +61,10 @@ export const boqClient = {
       rounding_mode?: RoundingMode;
     },
   ): Promise<Quotation> {
-    const res = await fetch(`${API_BASE}/boq/tenders/${tenderId}/quotations`, {
+    return request(`/boq/tenders/${tenderId}/quotations`, {
       method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     });
-    return parseResponse(res);
   },
 
   async updateQuotation(
@@ -130,12 +90,10 @@ export const boqClient = {
       version_note?: string;
     },
   ): Promise<Quotation> {
-    const res = await fetch(`${API_BASE}/boq/quotations/${quotationId}`, {
+    return request(`/boq/quotations/${quotationId}`, {
       method: "PATCH",
-      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     });
-    return parseResponse(res);
   },
 
   async recordApproval(
@@ -143,18 +101,14 @@ export const boqClient = {
     decision: ApprovalDecision,
     comments?: string,
   ): Promise<Quotation> {
-    const res = await fetch(`${API_BASE}/boq/quotations/${quotationId}/approvals`, {
+    return request(`/boq/quotations/${quotationId}/approvals`, {
       method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ decision, comments }),
     });
-    return parseResponse(res);
   },
 
   async exportQuotationBlob(quotationId: string, format: "xlsx" | "pdf"): Promise<Blob> {
-    const res = await fetch(`${API_BASE}/boq/quotations/${quotationId}/export?format=${format}`, {
-      headers: authHeaders(),
-    });
+    const res = await rawFetch(`/boq/quotations/${quotationId}/export?format=${format}`);
     if (!res.ok) throw new Error(`Export failed (${res.status})`);
     return res.blob();
   },
