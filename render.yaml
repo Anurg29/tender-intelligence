@@ -35,7 +35,7 @@ services:
       - key: ENABLE_TRANSFORMER_OCR
         value: "false"
       - key: ALLOWED_ORIGINS
-        value: http://localhost:5173,http://localhost:3000
+        value: http://localhost:5173,http://localhost:3002,http://localhost:3000,https://frontend-two-sigma-94.vercel.app
       # Required secrets — enter these in the Render Blueprint prompt or Environment tab:
       - key: DATABASE_URL
         sync: false

@@ -61,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins_list,
+        allow_origin_regex=r"^https://frontend(-[a-z0-9-]+)?\.vercel\.app$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -94,7 +95,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.exception("Unhandled API exception: %s", exc)
         headers: dict[str, str] = {}
         origin = request.headers.get("origin")
-        if origin and origin in resolved_settings.cors_origins_list:
+        if origin and (
+            origin in resolved_settings.cors_origins_list
+            or (origin.startswith("https://frontend") and origin.endswith(".vercel.app"))
+        ):
             headers["Access-Control-Allow-Origin"] = origin
             headers["Access-Control-Allow-Credentials"] = "true"
             headers["Vary"] = "Origin"

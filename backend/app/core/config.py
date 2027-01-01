@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     handwriting_ocr_model: str = Field(default="microsoft/trocr-base-handwritten")
 
     allowed_origins: str = (
+        "https://frontend-two-sigma-94.vercel.app,"
+        "http://localhost:3002,http://127.0.0.1:3002,"
         "http://localhost:3000,http://127.0.0.1:3000,"
         "http://localhost:29,http://127.0.0.1:29,"
         "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173"
